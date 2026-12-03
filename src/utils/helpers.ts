@@ -232,3 +232,72 @@ export function sortGradeComponents<T extends { name?: string; type?: string; id
   });
 }
 
+/**
+ * Ekstrak tingkat kelas ('X' | 'XI' | 'XII') dari string tingkat, nama, atau kode mapel/kelas.
+ * Memeriksa XII sebelum XI sebelum X agar tidak salah cocok.
+ */
+export function normalizeGradeLevelToken(text?: string | null): 'X' | 'XI' | 'XII' | null {
+  if (!text) return null;
+  const upper = text.toUpperCase().trim();
+  if (!upper || upper === 'SEMUA') return null;
+
+  if (upper === 'XII' || upper === '12') return 'XII';
+  if (upper === 'XI' || upper === '11') return 'XI';
+  if (upper === 'X' || upper === '10') return 'X';
+
+  // Cek token Romawi (XII, XI, X) yang dibatasi pemisah kata/tanda baca
+  if (/(?:^|[\s\-_/.,()])XII(?=$|[\s\-_/.,()])/.test(upper)) return 'XII';
+  if (/(?:^|[\s\-_/.,()])XI(?=$|[\s\-_/.,()])/.test(upper)) return 'XI';
+  if (/(?:^|[\s\-_/.,()])X(?=$|[\s\-_/.,()])/.test(upper)) return 'X';
+
+  // Cek frasa "KELAS 12/11/10"
+  if (/KELAS\s*12\b/.test(upper)) return 'XII';
+  if (/KELAS\s*11\b/.test(upper)) return 'XI';
+  if (/KELAS\s*10\b/.test(upper)) return 'X';
+
+  return null;
+}
+
+/**
+ * Tentukan tingkat kelas target ('X' | 'XI' | 'XII' | null) dari sebuah mata pelajaran.
+ * Memprioritaskan grade_level jika spesifik (X/XI/XII), lalu nama & kode mapel (mis. "Sosiologi XI", "BI-XI").
+ */
+export function getSubjectTargetLevel(subject?: { grade_level?: string; name?: string; code?: string } | null): 'X' | 'XI' | 'XII' | null {
+  if (!subject) return null;
+  const fromField = normalizeGradeLevelToken(subject.grade_level);
+  if (fromField) return fromField;
+
+  const fromName = normalizeGradeLevelToken(subject.name);
+  if (fromName) return fromName;
+
+  const fromCode = normalizeGradeLevelToken(subject.code);
+  if (fromCode) return fromCode;
+
+  return null;
+}
+
+/**
+ * Saring daftar kelas berdasarkan mata pelajaran terpilih (tingkat kelas & jenis mapel).
+ */
+export function filterClassesForSubject(
+  subject: { grade_level?: string; name?: string; code?: string; category?: string } | null | undefined,
+  classes: ClassRoom[]
+): ClassRoom[] {
+  if (!subject) return [];
+  const targetLevel = getSubjectTargetLevel(subject);
+  if (!targetLevel) {
+    return classes;
+  }
+
+  const matched = classes.filter(cls => {
+    const clsLevel =
+      normalizeGradeLevelToken(cls.grade_level) ||
+      normalizeGradeLevelToken(cls.name) ||
+      normalizeGradeLevelToken(cls.code);
+    return clsLevel === targetLevel;
+  });
+
+  // Fallback ke semua kelas jika belum ada rombel yang cocok tingkatnya agar dropdown tidak buntu
+  return matched.length > 0 ? matched : classes;
+}
+

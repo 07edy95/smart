@@ -3,7 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Award, Printer, Save, Settings, Trash2, RotateCcw, Layers } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { Grade } from '../../types/database';
-import { exportToPdf, sortGradeComponents } from '../../utils/helpers';
+import { exportToPdf, sortGradeComponents, filterClassesForSubject, getSubjectTargetLevel } from '../../utils/helpers';
 
 export const GradeModule: React.FC = () => {
   const { 
@@ -21,27 +21,62 @@ export const GradeModule: React.FC = () => {
   const accessibleClasses = isGuru ? teacherClasses : classes;
   const accessibleSubjects = isGuru ? teacherSubjects : subjects;
 
+  const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>('');
   const [selectedClassId, setSelectedClassId] = useState<string>('');
   const [isComponentModalOpen, setIsComponentModalOpen] = useState(false);
 
+  // Filter mata pelajaran berdasarkan jenis mapel (Wajib / Pilihan / dll)
+  const filteredSubjects = React.useMemo(() => {
+    if (selectedCategory === 'Semua') return accessibleSubjects;
+    return accessibleSubjects.filter(
+      s => (s.category || 'Wajib').toLowerCase() === selectedCategory.toLowerCase()
+    );
+  }, [accessibleSubjects, selectedCategory]);
+
+  // Selected subject & filtered classes sesuai tingkat/jenis mapel terpilih
+  const currentSubject = accessibleSubjects.find(s => s.id === selectedSubjectId) || subjects.find(s => s.id === selectedSubjectId);
+  const filteredClasses = React.useMemo(() => {
+    if (!currentSubject) return [];
+    return filterClassesForSubject(currentSubject, accessibleClasses);
+  }, [currentSubject, accessibleClasses]);
+
+  const subjectTargetLevel = getSubjectTargetLevel(currentSubject);
+
   // Reset pilihan jika data mapel/kelas yang dipilih sudah tidak tersedia
   React.useEffect(() => {
-    if (selectedSubjectId && !accessibleSubjects.some(s => s.id === selectedSubjectId)) {
+    if (selectedSubjectId && !filteredSubjects.some(s => s.id === selectedSubjectId)) {
       setSelectedSubjectId('');
       setSelectedClassId('');
     }
-  }, [accessibleSubjects, selectedSubjectId]);
+  }, [filteredSubjects, selectedSubjectId]);
 
   React.useEffect(() => {
-    if (selectedClassId && !accessibleClasses.some(c => c.id === selectedClassId)) {
+    if (selectedClassId && !filteredClasses.some(c => c.id === selectedClassId)) {
       setSelectedClassId('');
     }
-  }, [accessibleClasses, selectedClassId]);
+  }, [filteredClasses, selectedClassId]);
+
+  const handleSelectCategory = (category: string) => {
+    setSelectedCategory(category);
+    setSelectedSubjectId('');
+    setSelectedClassId('');
+  };
 
   const handleSelectSubject = (subjectId: string) => {
     setSelectedSubjectId(subjectId);
-    setSelectedClassId('');
+    if (!subjectId) {
+      setSelectedClassId('');
+      return;
+    }
+    const sub = accessibleSubjects.find(s => s.id === subjectId);
+    const matching = filterClassesForSubject(sub, accessibleClasses);
+    // Auto-select kelas jika hanya ada 1 kelas yang cocok (mis. Sosiologi XI -> Kelas XI)
+    if (matching.length === 1) {
+      setSelectedClassId(matching[0].id);
+    } else {
+      setSelectedClassId('');
+    }
   };
 
   // Component Form State
@@ -50,8 +85,7 @@ export const GradeModule: React.FC = () => {
   const [compWeight, setCompWeight] = useState(20);
 
   // Selected class & subject
-  const currentClass = accessibleClasses.find(c => c.id === selectedClassId) || classes.find(c => c.id === selectedClassId);
-  const currentSubject = accessibleSubjects.find(s => s.id === selectedSubjectId) || subjects.find(s => s.id === selectedSubjectId);
+  const currentClass = filteredClasses.find(c => c.id === selectedClassId) || accessibleClasses.find(c => c.id === selectedClassId) || classes.find(c => c.id === selectedClassId);
   const classStudents = students.filter(s => s.class_id === selectedClassId);
   const kkm = currentSubject?.passing_grade || 75;
 
@@ -437,7 +471,38 @@ export const GradeModule: React.FC = () => {
           </div>
         </div>
 
-        {/* Filter Selection: Langkah 1 Pilih Mata Pelajaran -> Langkah 2 Pilih Kelas */}
+        {/* Filter Jenis Mapel (Wajib / Pilihan / dll) */}
+        {accessibleSubjects.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 mt-4 pt-1">
+            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 mr-1">
+              Jenis Mapel:
+            </span>
+            {(['Semua', 'Wajib', 'Pilihan', 'Peminatan', 'Muatan Lokal'] as const)
+              .filter(cat => cat === 'Semua' || cat === 'Wajib' || cat === 'Pilihan' || accessibleSubjects.some(s => (s.category || 'Wajib') === cat))
+              .map(cat => {
+                const count = cat === 'Semua'
+                  ? accessibleSubjects.length
+                  : accessibleSubjects.filter(s => (s.category || 'Wajib') === cat).length;
+                const isActive = selectedCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => handleSelectCategory(cat)}
+                    className={`px-3 py-1 rounded-full text-xs font-bold transition-all ${
+                      isActive
+                        ? 'bg-blue-600 text-white shadow-sm'
+                        : 'bg-slate-100 hover:bg-slate-200 text-slate-600 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {cat} ({count})
+                  </button>
+                );
+              })}
+          </div>
+        )}
+
+        {/* Filter Selection: Langkah 1 Pilih Mata Pelajaran -> Langkah 2 Pilih Kelas (Auto-Filter & Auto-Select) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
@@ -452,10 +517,17 @@ export const GradeModule: React.FC = () => {
                 onChange={(e) => handleSelectSubject(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
               >
-                <option value="">-- Pilih Mata Pelajaran --</option>
-                {accessibleSubjects.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name} ({s.code})</option>
-                ))}
+                <option value="">
+                  {filteredSubjects.length > 0 ? '-- Pilih Mata Pelajaran --' : `-- Tidak ada mapel ${selectedCategory} --`}
+                </option>
+                {filteredSubjects.map((s) => {
+                  const lvl = getSubjectTargetLevel(s);
+                  return (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.code}) — {s.category || 'Wajib'}{lvl ? ` • Kelas ${lvl}` : ''}
+                    </option>
+                  );
+                })}
               </select>
             ) : (
               <div className="px-3.5 py-2.5 rounded-xl border border-dashed border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/20 text-xs text-amber-700 dark:text-amber-300">
@@ -465,16 +537,23 @@ export const GradeModule: React.FC = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              <span className={`inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-bold mr-1.5 ${
-                selectedSubjectId
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-slate-300 dark:bg-slate-700 text-slate-600 dark:text-slate-400'
-              }`}>
-                2
-              </span>
-              Pilih Rombel / Kelas
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <span className={`inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-bold mr-1.5 ${
+                  selectedSubjectId
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-300 dark:bg-slate-700 text-slate-600 dark:text-slate-400'
+                }`}>
+                  2
+                </span>
+                Pilih Rombel / Kelas
+              </label>
+              {currentSubject && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
+                  {subjectTargetLevel ? `Khusus Tingkat ${subjectTargetLevel}` : 'Semua Tingkat'} • {currentSubject.category || 'Wajib'}
+                </span>
+              )}
+            </div>
             <select
               value={selectedClassId}
               onChange={(e) => setSelectedClassId(e.target.value)}
@@ -484,10 +563,15 @@ export const GradeModule: React.FC = () => {
               <option value="">
                 {selectedSubjectId ? '-- Pilih Rombel / Kelas --' : '-- Pilih Mata Pelajaran Terlebih Dahulu --'}
               </option>
-              {accessibleClasses.map((c) => (
+              {filteredClasses.map((c) => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </select>
+            {currentSubject && filteredClasses.length === 1 && selectedClassId === filteredClasses[0].id && (
+              <p className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-1 font-medium">
+                Otomatis dipilih: <b>{filteredClasses[0].name}</b> (sesuai mapel {currentSubject.name})
+              </p>
+            )}
           </div>
         </div>
       </div>
