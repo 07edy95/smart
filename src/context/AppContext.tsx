@@ -844,31 +844,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Muat data saat startup & pasang sinkronisasi otomatis multi-device
+  // Muat data sekali saat startup / halaman browser direfresh (auto-sinkron latar belakang dimatikan)
   useEffect(() => {
     loadHostingerData(false);
-
-    // Otomatis sinkronkan ulang saat user kembali ke tab browser (berguna saat input dilakukan dari device lain)
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        loadHostingerData(true);
-      }
-    };
-    window.addEventListener('focus', handleVisibilityChange);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    // Refresh berkala setiap 60 detik jika jendela aktif
-    const syncInterval = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        loadHostingerData(true);
-      }
-    }, 60000);
-
-    return () => {
-      window.removeEventListener('focus', handleVisibilityChange);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      clearInterval(syncInterval);
-    };
   }, []);
 
   const refreshDataFromHostinger = async () => {
