@@ -1,14 +1,14 @@
 import React, { useState, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Award, Printer, Save, Settings, Trash2, RotateCcw } from 'lucide-react';
+import { Award, Printer, Save, Settings, Trash2, RotateCcw, Layers } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { Grade } from '../../types/database';
-import { exportToPdf } from '../../utils/helpers';
+import { exportToPdf, sortGradeComponents } from '../../utils/helpers';
 
 export const GradeModule: React.FC = () => {
   const { 
     classes, subjects, students, gradeComponents, 
-    addGradeComponent, ensureDefaultGradeComponents, deleteGradeComponent,
+    addGradeComponent, ensureDefaultGradeComponents, applyDefaultGradeComponentsToAll, deleteGradeComponent,
     grades, bulkRecordGrades, isSyncing,
     role, studentProfile, currentUser, showToast,
     teacherSubjects, teacherClasses 
@@ -49,12 +49,26 @@ export const GradeModule: React.FC = () => {
   const classStudents = students.filter(s => s.class_id === selectedClassId);
   const kkm = currentSubject?.passing_grade || 75;
 
-  // Components for this subject and class
-  const activeComponents = gradeComponents.filter(
-    c => c.subject_id === selectedSubjectId && (c.class_id === selectedClassId || !c.class_id)
+  // Components for this subject and class (selalu diurutkan: Nilai Harian -> Nilai Praktek -> Nilai STS -> Nilai SAS)
+  const activeComponents = sortGradeComponents(
+    gradeComponents.filter(
+      c => c.subject_id === selectedSubjectId && (c.class_id === selectedClassId || !c.class_id)
+    )
   );
 
-  // Auto-seed komponen default (Nilai Harian 20%, Nilai Praktek 20%, Nilai STS 25%, Nilai SAS 35%)
+  // Auto-seed komponen default untuk SEMUA kelas & SEMUA mapel yang belum memiliki komponen
+  const hasAutoSeededAllRef = useRef(false);
+  React.useEffect(() => {
+    if (isSiswa || isSyncing) return;
+    if (subjects.length === 0 || classes.length === 0) return;
+
+    if (!hasAutoSeededAllRef.current) {
+      hasAutoSeededAllRef.current = true;
+      applyDefaultGradeComponentsToAll(false);
+    }
+  }, [isSiswa, isSyncing, subjects.length, classes.length]);
+
+  // Auto-seed pasangan kelas & mapel terpilih jika baru ditambahkan
   const seededPairsRef = useRef<Set<string>>(new Set());
   React.useEffect(() => {
     if (isSiswa || isSyncing) return;
@@ -565,20 +579,31 @@ export const GradeModule: React.FC = () => {
       >
         <div className="space-y-5">
           {/* Active Components List */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
                 Komponen Aktif ({activeComponents.length}) • Total Bobot: {totalActiveWeight}%
               </span>
-              <button
-                type="button"
-                onClick={() => ensureDefaultGradeComponents(selectedSubjectId, selectedClassId, true)}
-                className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:text-blue-700 dark:text-blue-400"
-                title="Reset ke komponen default: Nilai Harian (20%), Nilai Praktek (20%), Nilai STS (25%), Nilai SAS (35%)"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset Default (20/20/25/35%)</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => ensureDefaultGradeComponents(selectedSubjectId, selectedClassId, true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 transition-colors"
+                  title="Reset ke komponen default untuk kelas & mapel ini"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset Kelas Ini</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyDefaultGradeComponentsToAll(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/40 dark:hover:bg-blue-900/60 text-[11px] font-bold text-blue-700 dark:text-blue-300 transition-colors"
+                  title="Terapkan urutan Nilai Harian (20%), Nilai Praktek (20%), Nilai STS (25%), Nilai SAS (35%) ke semua kelas & semua mapel"
+                >
+                  <Layers className="w-3 h-3" />
+                  <span>Terapkan Semua Kelas & Mapel</span>
+                </button>
+              </div>
             </div>
 
             {activeComponents.length > 0 ? (

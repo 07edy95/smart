@@ -28,7 +28,7 @@ import {
   insertBulkToHostinger, 
   testHostingerConnection 
 } from '../lib/hostingerApi';
-import { generateUsername, getDefaultPassword, resolveClass } from '../utils/helpers';
+import { generateUsername, getDefaultPassword, resolveClass, sortGradeComponents } from '../utils/helpers';
 
 export interface ToastMessage {
   id: string;
@@ -115,6 +115,7 @@ interface AppContextType {
   gradeComponents: GradeComponent[];
   addGradeComponent: (data: Omit<GradeComponent, 'id'>) => void;
   ensureDefaultGradeComponents: (subjectId: string, classId: string, forceReset?: boolean) => void;
+  applyDefaultGradeComponentsToAll: (forceOverwrite?: boolean) => void;
   deleteGradeComponent: (id: string) => void;
   grades: Grade[];
   recordGrade: (data: Omit<Grade, 'id'>) => void;
@@ -713,7 +714,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         // 7. Komponen Nilai & Nilai Siswa
-        const componentList = Array.isArray(remoteGradeComponents) ? remoteGradeComponents.map(gc => {
+        const componentList = Array.isArray(remoteGradeComponents) ? sortGradeComponents(remoteGradeComponents.map(gc => {
           const sbj = subjectList.find(s => s.id === gc.subject_id);
           const cls = classList.find(c => c.id === gc.class_id);
           return {
@@ -722,7 +723,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             subject_name: sbj ? sbj.name : (gc.subject_name || ''),
             class_name: cls ? cls.name : (gc.class_name || '')
           };
-        }) : gradeComponents;
+        })) : gradeComponents;
         if (Array.isArray(remoteGradeComponents)) {
           setGradeComponents(componentList);
         }
@@ -1746,24 +1747,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('Presensi Dicatat', 'Presensi kehadiran guru berhasil disimpan.');
   };
 
-  // Grades
-  const addGradeComponent = (data: Omit<GradeComponent, 'id'>) => {
-    const id = 'gcomp-' + Date.now();
-    const activeYearId = academicYears.find(y => y.is_active)?.id || 'ta-01';
-    const activeSemId = semesters.find(s => s.is_active)?.id || data.semester_id || 'sem-01';
-    const item: GradeComponent = {
-      ...data,
-      id,
-      academic_year_id: data.academic_year_id || activeYearId,
-      semester_id: activeSemId,
-    };
-    setGradeComponents(prev => [...prev, item]);
-    insertToHostinger('grade_components', item);
-    showToast('Komponen Dibuat', `Komponen penilaian ${data.name} berhasil dibuat.`);
-  };
-
-  const ensureDefaultGradeComponents = (subjectId: string, classId: string, forceReset = false) => {
-    if (!subjectId || !classId) return;
+  const buildDefaultGradeComponentsForPair = (subjectId: string, classId: string): GradeComponent[] => {
     const activeYearId = academicYears.find(y => y.is_active)?.id || 'ta-01';
     const activeSemId = semesters.find(s => s.is_active)?.id || 'sem-01';
     const sbj = subjects.find(s => s.id === subjectId);
@@ -1778,7 +1762,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const shortHash = (hash >>> 0).toString(36).padStart(7, '0').slice(0, 8);
 
-    const defaults: GradeComponent[] = [
+    return [
       {
         id: `gc-${shortHash}-harian`,
         subject_id: subjectId,
@@ -1828,6 +1812,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         weight: 35,
       },
     ];
+  };
+
+  // Grades
+  const addGradeComponent = (data: Omit<GradeComponent, 'id'>) => {
+    const id = 'gcomp-' + Date.now();
+    const activeYearId = academicYears.find(y => y.is_active)?.id || 'ta-01';
+    const activeSemId = semesters.find(s => s.is_active)?.id || data.semester_id || 'sem-01';
+    const item: GradeComponent = {
+      ...data,
+      id,
+      academic_year_id: data.academic_year_id || activeYearId,
+      semester_id: activeSemId,
+    };
+    setGradeComponents(prev => sortGradeComponents([...prev, item]));
+    insertToHostinger('grade_components', item);
+    showToast('Komponen Dibuat', `Komponen penilaian ${data.name} berhasil dibuat.`);
+  };
+
+  const ensureDefaultGradeComponents = (subjectId: string, classId: string, forceReset = false) => {
+    if (!subjectId || !classId) return;
+    const defaults = buildDefaultGradeComponentsForPair(subjectId, classId);
 
     if (forceReset) {
       const existingIds = gradeComponents
@@ -1836,12 +1841,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (existingIds.length > 0) {
         deleteBulkFromHostinger('grade_components', existingIds);
       }
-      setGradeComponents(prev => [
-        ...prev.filter(c => !(c.subject_id === subjectId && c.class_id === classId)),
-        ...defaults,
-      ]);
+      setGradeComponents(prev =>
+        sortGradeComponents([
+          ...prev.filter(c => !(c.subject_id === subjectId && c.class_id === classId)),
+          ...defaults,
+        ])
+      );
       insertBulkToHostinger('grade_components', defaults);
-      showToast('Komponen Default Diterapkan', 'Komponen Nilai Harian (20%), Praktek (20%), STS (25%), dan SAS (35%) berhasil diterapkan.');
+      showToast('Komponen Default Diterapkan', 'Urutan Nilai Harian (20%), Nilai Praktek (20%), Nilai STS (25%), dan Nilai SAS (35%) berhasil diterapkan.');
       return;
     }
 
@@ -1849,8 +1856,93 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const exists = prev.some(c => c.subject_id === subjectId && (c.class_id === classId || !c.class_id));
       if (exists) return prev;
       insertBulkToHostinger('grade_components', defaults);
-      return [...prev, ...defaults];
+      return sortGradeComponents([...prev, ...defaults]);
     });
+  };
+
+  const applyDefaultGradeComponentsToAll = (forceOverwrite = false) => {
+    if (subjects.length === 0 || classes.length === 0) return;
+
+    const toUpsert: GradeComponent[] = [];
+    const toDeleteIds: string[] = [];
+
+    const matchSlot = (comp: GradeComponent): 'harian' | 'praktek' | 'sts' | 'sas' | null => {
+      const n = (comp.name || '').toLowerCase();
+      const id = (comp.id || '').toLowerCase();
+      if (id.endsWith('-harian') || n.includes('harian') || comp.type === 'tugas') return 'harian';
+      if (id.endsWith('-praktek') || n.includes('praktek') || n.includes('praktik') || comp.type === 'praktik') return 'praktek';
+      if (id.endsWith('-sts') || n.includes('sts') || n.includes('pts') || comp.type === 'uts' || comp.type === 'pts') return 'sts';
+      if (id.endsWith('-sas') || n.includes('sas') || n.includes('pas') || comp.type === 'uas' || comp.type === 'pas') return 'sas';
+      return null;
+    };
+
+    const nextList: GradeComponent[] = [...gradeComponents];
+
+    subjects.forEach(sbj => {
+      classes.forEach(cls => {
+        const pairComps = nextList.filter(c => c.subject_id === sbj.id && (c.class_id === cls.id || !c.class_id));
+        const defaults = buildDefaultGradeComponentsForPair(sbj.id, cls.id);
+
+        if (pairComps.length === 0) {
+          nextList.push(...defaults);
+          toUpsert.push(...defaults);
+        } else if (forceOverwrite) {
+          const slotKeys: Array<'harian' | 'praktek' | 'sts' | 'sas'> = ['harian', 'praktek', 'sts', 'sas'];
+          const usedIds = new Set<string>();
+
+          slotKeys.forEach((slot, idx) => {
+            const defComp = defaults[idx];
+            const existingMatch = pairComps.find(c => !usedIds.has(c.id) && matchSlot(c) === slot);
+            if (existingMatch) {
+              usedIds.add(existingMatch.id);
+              const updatedComp: GradeComponent = {
+                ...existingMatch,
+                name: defComp.name,
+                type: defComp.type,
+                weight: defComp.weight,
+                class_id: existingMatch.class_id || cls.id,
+                subject_name: sbj.name,
+                class_name: cls.name,
+              };
+              const idxInNext = nextList.findIndex(c => c.id === existingMatch.id);
+              if (idxInNext !== -1) nextList[idxInNext] = updatedComp;
+              toUpsert.push(updatedComp);
+            } else {
+              nextList.push(defComp);
+              toUpsert.push(defComp);
+            }
+          });
+
+          // Hapus komponen lama non-standar yang tidak memiliki nilai tersimpan
+          pairComps.forEach(c => {
+            if (!usedIds.has(c.id)) {
+              const hasSavedGrades = grades.some(g => g.component_id === c.id || g.grade_component_id === c.id);
+              if (!hasSavedGrades) {
+                toDeleteIds.push(c.id);
+              }
+            }
+          });
+        }
+      });
+    });
+
+    const finalSorted = sortGradeComponents(nextList.filter(c => !toDeleteIds.includes(c.id)));
+    if (toDeleteIds.length > 0) {
+      deleteBulkFromHostinger('grade_components', toDeleteIds);
+    }
+    if (toUpsert.length > 0) {
+      setGradeComponents(finalSorted);
+      insertBulkToHostinger('grade_components', toUpsert);
+    } else if (toDeleteIds.length > 0) {
+      setGradeComponents(finalSorted);
+    }
+
+    if (forceOverwrite) {
+      showToast(
+        'Diterapkan ke Semua Kelas & Mapel',
+        `Komponen berurutan (Nilai Harian 20%, Nilai Praktek 20%, Nilai STS 25%, Nilai SAS 35%) telah diterapkan ke ${classes.length} kelas × ${subjects.length} mata pelajaran.`
+      );
+    }
   };
 
   const deleteGradeComponent = (id: string) => {
@@ -2296,6 +2388,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       gradeComponents,
       addGradeComponent,
       ensureDefaultGradeComponents,
+      applyDefaultGradeComponentsToAll,
       deleteGradeComponent,
       grades,
       recordGrade,

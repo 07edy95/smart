@@ -199,3 +199,36 @@ export function resolveClass(
   return undefined;
 }
 
+/**
+ * Urutan baku komponen penilaian:
+ * 1. Nilai Harian -> 2. Nilai Praktek -> 3. Nilai STS -> 4. Nilai SAS -> komponen lainnya
+ */
+export function getGradeComponentOrder(comp: { name?: string; type?: string; id?: string }): number {
+  const name = (comp.name || '').toLowerCase().trim();
+  const id = (comp.id || '').toLowerCase();
+  const type = (comp.type || '').toLowerCase();
+
+  if (name === 'nilai harian' || id.endsWith('-harian') || name.includes('harian')) return 1;
+  if (name === 'nilai praktek' || name === 'nilai praktik' || id.endsWith('-praktek') || name.includes('praktek') || name.includes('praktik')) return 2;
+  if (name === 'nilai sts' || id.endsWith('-sts') || name.includes('sts') || name.includes('pts') || name.includes('tengah semester')) return 3;
+  if (name === 'nilai sas' || id.endsWith('-sas') || name.includes('sas') || name.includes('pas') || name.includes('akhir semester')) return 4;
+
+  if (type === 'tugas') return 5;
+  if (type === 'praktik') return 6;
+  if (type === 'uts' || type === 'pts') return 7;
+  if (type === 'uas' || type === 'pas') return 8;
+  if (type === 'formatif') return 9;
+  if (type === 'sumatif') return 10;
+
+  return 99;
+}
+
+export function sortGradeComponents<T extends { name?: string; type?: string; id?: string }>(components: T[]): T[] {
+  return [...components].sort((a, b) => {
+    const orderA = getGradeComponentOrder(a);
+    const orderB = getGradeComponentOrder(b);
+    if (orderA !== orderB) return orderA - orderB;
+    return (a.name || '').localeCompare(b.name || '');
+  });
+}
+
