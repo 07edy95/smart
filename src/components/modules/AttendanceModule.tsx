@@ -60,6 +60,39 @@ export const AttendanceModule: React.FC = () => {
 
   const [attendanceMap, setAttendanceMap] = useState<Record<string, { status: 'hadir' | 'sakit' | 'izin' | 'alpa' | 'dispensasi' | ''; notes: string }>>({});
 
+  // Filter rentang tanggal untuk tab Riwayat & Rekapitulasi
+  const [rekapStartDate, setRekapStartDate] = useState<string>('');
+  const [rekapEndDate, setRekapEndDate] = useState<string>('');
+
+  const setRekapPreset = (preset: 'today' | '7days' | 'month' | 'reset') => {
+    if (preset === 'reset') {
+      setRekapStartDate('');
+      setRekapEndDate('');
+      return;
+    }
+    const now = new Date();
+    const toYmd = (d: Date) => {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    };
+    const todayStr = toYmd(now);
+    if (preset === 'today') {
+      setRekapStartDate(todayStr);
+      setRekapEndDate(todayStr);
+    } else if (preset === '7days') {
+      const start = new Date(now);
+      start.setDate(now.getDate() - 6);
+      setRekapStartDate(toYmd(start));
+      setRekapEndDate(todayStr);
+    } else if (preset === 'month') {
+      const start = new Date(now.getFullYear(), now.getMonth(), 1);
+      setRekapStartDate(toYmd(start));
+      setRekapEndDate(todayStr);
+    }
+  };
+
   // Guru Attendance Form State
   const [guruTeacherId, setGuruTeacherId] = useState(teacherProfile?.id || teachers[0]?.id || '');
   const [guruDate, setGuruDate] = useState(new Date().toISOString().split('T')[0]);
@@ -341,6 +374,27 @@ export const AttendanceModule: React.FC = () => {
   const totalAlpa = classRecords.filter((r) => r.status === 'alpa').length;
   const totalKosong = classStudents.filter((std) => !attendanceMap[std.id]?.status).length;
 
+  // Data terfilter untuk tab Riwayat & Rekapitulasi (hak akses guru + rentang tanggal)
+  const rekapAttendanceList = React.useMemo(() => {
+    const base = isGuru
+      ? studentAttendance.filter(a => accessibleSubjects.some(s => s.id === a.subject_id || s.name === a.subject_name))
+      : studentAttendance;
+
+    return base
+      .filter((rec) => {
+        const recDate = (rec.date || '').slice(0, 10);
+        if (rekapStartDate && recDate < rekapStartDate) return false;
+        if (rekapEndDate && recDate > rekapEndDate) return false;
+        return true;
+      })
+      .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  }, [studentAttendance, isGuru, accessibleSubjects, rekapStartDate, rekapEndDate]);
+
+  const rekapHadir = rekapAttendanceList.filter((r) => r.status === 'hadir').length;
+  const rekapSakit = rekapAttendanceList.filter((r) => r.status === 'sakit').length;
+  const rekapIzin = rekapAttendanceList.filter((r) => r.status === 'izin').length;
+  const rekapAlpa = rekapAttendanceList.filter((r) => r.status === 'alpa').length;
+
   return (
     <div className="space-y-6">
       {/* Top Tabs */}
@@ -382,11 +436,15 @@ export const AttendanceModule: React.FC = () => {
 
         <button
           onClick={() => {
-            const headers = ['Nama Siswa', 'Kelas', 'Tanggal', 'Status', 'Catatan'];
-            const rows = studentAttendance.map(a => [
-              a.student_name || '', a.class_name || '', a.date, a.status.toUpperCase(), a.notes || '-'
+            const headers = ['Nama Siswa', 'Kelas', 'Tanggal', 'Mata Pelajaran', 'Status', 'Catatan'];
+            const exportSource = activeTab === 'rekap' ? rekapAttendanceList : (isGuru ? rekapAttendanceList : studentAttendance);
+            const rows = exportSource.map(a => [
+              a.student_name || '', a.class_name || '-', formatDate(a.date), a.subject_name || '-', a.status.toUpperCase(), a.notes || '-'
             ]);
-            exportToPdf('Laporan Presensi Siswa', headers, rows, 'presensi_siswa');
+            const rangeText = (rekapStartDate || rekapEndDate)
+              ? ` (${rekapStartDate ? formatDate(rekapStartDate) : 'Awal'} s/d ${rekapEndDate ? formatDate(rekapEndDate) : 'Sekarang'})`
+              : '';
+            exportToPdf(`Laporan Presensi Siswa${activeTab === 'rekap' ? rangeText : ''}`, headers, rows, 'presensi_siswa');
           }}
           className="clay-btn-secondary text-xs py-2 px-3.5"
         >
@@ -839,16 +897,106 @@ export const AttendanceModule: React.FC = () => {
 
       {/* Tab 3: Rekapitulasi Presensi */}
       {activeTab === 'rekap' && (
-        <div className="clay-card p-6 space-y-4">
-          <h3 className="font-bold text-base text-slate-900 dark:text-white">
-            Log Riwayat Presensi Lengkap {isGuru && '(Mata Pelajaran Diampu)'}
-          </h3>
+        <div className="clay-card p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
+                <Calendar className="w-5 h-5 text-blue-600" />
+                Log Riwayat & Rekapitulasi Presensi {isGuru && '(Mata Pelajaran Diampu)'}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Saring data rekapitulasi absensi berdasarkan rentang tanggal tertentu
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setRekapPreset('today')}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-blue-50 hover:text-blue-600 dark:bg-slate-800 dark:hover:bg-blue-900/40 text-slate-600 dark:text-slate-300 transition-colors"
+              >
+                Hari Ini
+              </button>
+              <button
+                type="button"
+                onClick={() => setRekapPreset('7days')}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-blue-50 hover:text-blue-600 dark:bg-slate-800 dark:hover:bg-blue-900/40 text-slate-600 dark:text-slate-300 transition-colors"
+              >
+                7 Hari Terakhir
+              </button>
+              <button
+                type="button"
+                onClick={() => setRekapPreset('month')}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-blue-50 hover:text-blue-600 dark:bg-slate-800 dark:hover:bg-blue-900/40 text-slate-600 dark:text-slate-300 transition-colors"
+              >
+                Bulan Ini
+              </button>
+              {(rekapStartDate || rekapEndDate) && (
+                <button
+                  type="button"
+                  onClick={() => setRekapPreset('reset')}
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-50 hover:bg-rose-100 text-rose-600 dark:bg-rose-950/40 dark:text-rose-300 transition-colors flex items-center gap-1"
+                >
+                  <X className="w-3 h-3" />
+                  <span>Reset</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Filter Rentang Tanggal */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-4 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-700/70">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                Dari Tanggal
+              </label>
+              <input
+                type="date"
+                value={rekapStartDate}
+                max={rekapEndDate || undefined}
+                onChange={(e) => setRekapStartDate(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                Sampai Tanggal
+              </label>
+              <input
+                type="date"
+                value={rekapEndDate}
+                min={rekapStartDate || undefined}
+                onChange={(e) => setRekapEndDate(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+              />
+            </div>
+
+            <div className="lg:col-span-2 flex flex-wrap items-end gap-2">
+              <span className="px-3 py-1.5 rounded-xl font-bold text-xs bg-slate-200/80 text-slate-700 dark:bg-slate-700 dark:text-slate-200">
+                Total: {rekapAttendanceList.length}
+              </span>
+              <span className="px-3 py-1.5 rounded-xl font-bold text-xs bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                Hadir: {rekapHadir}
+              </span>
+              <span className="px-3 py-1.5 rounded-xl font-bold text-xs bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                Sakit: {rekapSakit}
+              </span>
+              <span className="px-3 py-1.5 rounded-xl font-bold text-xs bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">
+                Izin: {rekapIzin}
+              </span>
+              <span className="px-3 py-1.5 rounded-xl font-bold text-xs bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                Alpa: {rekapAlpa}
+              </span>
+            </div>
+          </div>
 
           <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
             <table className="w-full text-left text-xs text-slate-700 dark:text-slate-300">
               <thead className="bg-slate-100 dark:bg-slate-800 font-bold uppercase text-slate-600 dark:text-slate-300">
                 <tr>
                   <th className="p-3">Nama Siswa</th>
+                  <th className="p-3">Kelas</th>
                   <th className="p-3">Tanggal</th>
                   <th className="p-3">Mata Pelajaran</th>
                   <th className="p-3">Status</th>
@@ -856,10 +1004,11 @@ export const AttendanceModule: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {(isGuru ? studentAttendance.filter(a => accessibleSubjects.some(s => s.id === a.subject_id || s.name === a.subject_name)) : studentAttendance).length > 0 ? (
-                  (isGuru ? studentAttendance.filter(a => accessibleSubjects.some(s => s.id === a.subject_id || s.name === a.subject_name)) : studentAttendance).map((rec) => (
+                {rekapAttendanceList.length > 0 ? (
+                  rekapAttendanceList.map((rec) => (
                   <tr key={rec.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                     <td className="p-3 font-semibold text-slate-900 dark:text-white">{rec.student_name}</td>
+                    <td className="p-3 font-medium text-slate-600 dark:text-slate-300">{rec.class_name || '-'}</td>
                     <td className="p-3">{formatDate(rec.date)}</td>
                     <td className="p-3 text-slate-500">{rec.subject_name || '-'}</td>
                     <td className="p-3">
@@ -881,8 +1030,10 @@ export const AttendanceModule: React.FC = () => {
                   </tr>
                 ))) : (
                   <tr>
-                    <td colSpan={5} className="p-6 text-center text-slate-400">
-                      Belum ada data presensi yang tercatat untuk kelas ini.
+                    <td colSpan={6} className="p-8 text-center text-slate-400">
+                      {(rekapStartDate || rekapEndDate)
+                        ? 'Tidak ada data presensi siswa pada rentang tanggal yang dipilih.'
+                        : 'Belum ada data presensi yang tercatat.'}
                     </td>
                   </tr>
                 )}
