@@ -10,7 +10,7 @@ interface StatsCardProps {
     value: string;
     isPositive?: boolean;
   };
-  variant?: 'blue' | 'peach' | 'mint' | 'lavender' | 'amber';
+  variant?: 'blue' | 'peach' | 'mint' | 'lavender' | 'amber' | 'indigo' | 'emerald' | 'orange' | 'pink' | 'teal';
   onClick?: () => void;
 }
 
@@ -23,79 +23,102 @@ export const StatsCard: React.FC<StatsCardProps> = ({
   variant = 'blue',
   onClick,
 }) => {
-  // Styles matching the reference claymorphic 3D pastel cards
-  const variantStyles = {
-    mint: {
-      cardClass: 'clay-pastel-mint',
-      iconBox: 'bg-[#BCE9D1] text-[#1E5C45] dark:bg-[#1E4A3A] dark:text-[#A7F3D0]',
-      titleClass: 'text-[#2D6A4F] dark:text-emerald-300',
-      valueClass: 'text-[#1B4332] dark:text-white',
-      trendClass: 'text-[#2D6A4F] dark:text-emerald-300',
-    },
-    peach: {
-      cardClass: 'clay-pastel-peach',
-      iconBox: 'bg-[#FACBC0] text-[#9A3423] dark:bg-[#522E23] dark:text-[#FECDD3]',
-      titleClass: 'text-[#8C3A2B] dark:text-rose-300',
-      valueClass: 'text-[#682117] dark:text-white',
-      trendClass: 'text-[#8C3A2B] dark:text-rose-300',
-    },
-    amber: {
-      cardClass: 'clay-pastel-amber',
-      iconBox: 'bg-[#FCE6B3] text-[#A16207] dark:bg-[#533E1A] dark:text-[#FDE68A]',
-      titleClass: 'text-[#854D0E] dark:text-amber-300',
-      valueClass: 'text-[#713F12] dark:text-white',
-      trendClass: 'text-[#854D0E] dark:text-amber-300',
-    },
-    blue: {
-      cardClass: 'clay-pastel-blue',
-      iconBox: 'bg-[#CBE4FE] text-[#1D4ED8] dark:bg-[#1F3A66] dark:text-[#BFDBFE]',
-      titleClass: 'text-[#1E40AF] dark:text-sky-300',
-      valueClass: 'text-[#172554] dark:text-white',
-      trendClass: 'text-[#1E40AF] dark:text-sky-300',
+  // Vibrant gradient KPI card palette matching the reference dashboard UI
+  const gradientMap: Record<NonNullable<StatsCardProps['variant']>, { bg: string; shadow: string }> = {
+    indigo: {
+      bg: 'bg-gradient-to-br from-[#6C5CE7] via-[#5B4DF0] to-[#4A3CE0]',
+      shadow: 'shadow-[0_8px_20px_rgba(91,77,240,0.28)]',
     },
     lavender: {
-      cardClass: 'bg-[#F1EBFD] dark:bg-[#251A3E] border border-[#E1D4FB] dark:border-[#3C2A63] text-[#4C1D95]',
-      iconBox: 'bg-[#E3D3FB] text-[#6D28D9] dark:bg-[#3C2A63] dark:text-[#DDD6FE]',
-      titleClass: 'text-[#5B21B6] dark:text-purple-300',
-      valueClass: 'text-[#3B0764] dark:text-white',
-      trendClass: 'text-[#5B21B6] dark:text-purple-300',
+      bg: 'bg-gradient-to-br from-[#6C5CE7] via-[#5B4DF0] to-[#4A3CE0]',
+      shadow: 'shadow-[0_8px_20px_rgba(91,77,240,0.28)]',
     },
-  }[variant];
+    emerald: {
+      bg: 'bg-gradient-to-br from-[#10B981] via-[#0EA472] to-[#047857]',
+      shadow: 'shadow-[0_8px_20px_rgba(16,185,129,0.28)]',
+    },
+    mint: {
+      bg: 'bg-gradient-to-br from-[#10B981] via-[#0EA472] to-[#047857]',
+      shadow: 'shadow-[0_8px_20px_rgba(16,185,129,0.28)]',
+    },
+    orange: {
+      bg: 'bg-gradient-to-br from-[#FB923C] via-[#F97316] to-[#EA580C]',
+      shadow: 'shadow-[0_8px_20px_rgba(249,115,22,0.28)]',
+    },
+    amber: {
+      bg: 'bg-gradient-to-br from-[#FB923C] via-[#F97316] to-[#EA580C]',
+      shadow: 'shadow-[0_8px_20px_rgba(249,115,22,0.28)]',
+    },
+    blue: {
+      bg: 'bg-gradient-to-br from-[#3B82F6] via-[#2563EB] to-[#1D4ED8]',
+      shadow: 'shadow-[0_8px_20px_rgba(37,99,235,0.28)]',
+    },
+    pink: {
+      bg: 'bg-gradient-to-br from-[#F43F5E] via-[#EC4899] to-[#DB2777]',
+      shadow: 'shadow-[0_8px_20px_rgba(236,72,153,0.28)]',
+    },
+    peach: {
+      bg: 'bg-gradient-to-br from-[#F43F5E] via-[#EC4899] to-[#DB2777]',
+      shadow: 'shadow-[0_8px_20px_rgba(236,72,153,0.28)]',
+    },
+    teal: {
+      bg: 'bg-gradient-to-br from-[#2DD4BF] via-[#06B6D4] to-[#0D9488]',
+      shadow: 'shadow-[0_8px_20px_rgba(6,182,212,0.28)]',
+    },
+  };
+
+  const style = gradientMap[variant] || gradientMap.blue;
 
   return (
     <div
       onClick={onClick}
-      className={`rounded-[26px] p-5 sm:p-6 relative overflow-hidden transition-all duration-300 hover:-translate-y-1.5 flex flex-col justify-between ${
-        variantStyles.cardClass
-      } ${onClick ? 'cursor-pointer' : ''}`}
+      className={`rounded-2xl p-4 sm:p-5 text-white relative overflow-hidden transition-all duration-200 hover:-translate-y-1 flex flex-col justify-between min-h-[126px] ${style.bg} ${style.shadow} ${
+        onClick ? 'cursor-pointer' : ''
+      }`}
     >
-      {/* Top 3D Squircle Icon */}
-      <div className="flex items-center justify-between mb-4">
-        <div className={`w-13 h-13 p-3.5 clay-squircle ${variantStyles.iconBox}`}>
-          <Icon className="w-6 h-6 stroke-[2.2]" />
+      {/* Subtle decorative sparkline wave SVG at bottom (matching reference KPI cards) */}
+      <svg
+        viewBox="0 0 200 50"
+        preserveAspectRatio="none"
+        className="absolute bottom-0 left-0 right-0 w-full h-11 opacity-25 pointer-events-none"
+      >
+        <path
+          d="M0,42 Q25,35 45,30 T90,26 T135,16 T175,18 L200,8 L200,50 L0,50 Z"
+          fill="rgba(255,255,255,0.45)"
+        />
+        <path
+          d="M0,42 Q25,35 45,30 T90,26 T135,16 T175,18 L200,8"
+          fill="none"
+          stroke="rgba(255,255,255,0.9)"
+          strokeWidth="2.5"
+        />
+      </svg>
+
+      {/* Top Row: Title + Translucent Icon Box */}
+      <div className="flex items-start justify-between gap-2 relative z-10">
+        <div className="min-w-0">
+          <p className="text-[11px] sm:text-xs font-semibold text-white/90 leading-tight">
+            {title}
+          </p>
+          <h3 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white mt-1.5 leading-none truncate">
+            {value}
+          </h3>
         </div>
 
-        {trend && (
-          <span
-            className={`text-xs font-bold ${variantStyles.trendClass}`}
-          >
-            {trend.value}
-          </span>
-        )}
+        <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-sm border border-white/25 flex items-center justify-center flex-shrink-0">
+          <Icon className="w-5 h-5 text-white stroke-[2.2]" />
+        </div>
       </div>
 
-      {/* Title & Large Value */}
-      <div className="space-y-1">
-        <p className={`text-xs sm:text-sm font-semibold tracking-tight ${variantStyles.titleClass}`}>
-          {title}
-        </p>
-        <h3 className={`text-2xl sm:text-3xl font-black tracking-tight ${variantStyles.valueClass}`}>
-          {value}
-        </h3>
-        {subtitle && (
-          <p className="text-[11px] opacity-80 pt-0.5 truncate font-medium">
+      {/* Bottom Row: Trend / Subtitle */}
+      <div className="relative z-10 mt-3 pt-1 flex items-center justify-between gap-2 text-[11px] font-semibold text-white/95">
+        <span className="truncate">
+          {trend?.value ? `▲ ${trend.value}` : subtitle || ''}
+        </span>
+        {trend?.value && subtitle && (
+          <span className="text-[10px] text-white/80 truncate hidden sm:inline">
             {subtitle}
-          </p>
+          </span>
         )}
       </div>
     </div>
