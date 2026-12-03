@@ -1,20 +1,20 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Award, Plus, FileSpreadsheet, Printer, Save, CheckCircle2, Settings } from 'lucide-react';
+import { Award, Printer, Save, Settings, Trash2, RotateCcw } from 'lucide-react';
 import { Modal } from '../common/Modal';
-import { GradeComponent, Grade } from '../../types/database';
-import { exportToPdf, exportToExcel } from '../../utils/helpers';
+import { Grade } from '../../types/database';
+import { exportToPdf } from '../../utils/helpers';
 
 export const GradeModule: React.FC = () => {
   const { 
     classes, subjects, students, gradeComponents, 
-    addGradeComponent, grades, recordGrade, bulkRecordGrades, 
-    role, teacherProfile, studentProfile, schedules, currentUser, showToast,
+    addGradeComponent, ensureDefaultGradeComponents, deleteGradeComponent,
+    grades, bulkRecordGrades, isSyncing,
+    role, studentProfile, currentUser, showToast,
     teacherSubjects, teacherClasses 
   } = useApp();
 
   const isSiswa = role === 'siswa';
-  const isAdmin = role === 'admin';
   const isGuru = role === 'guru';
 
   // Guru-filtered classes & subjects (Hanya mapel & kelas yang diampu)
@@ -40,67 +40,160 @@ export const GradeModule: React.FC = () => {
 
   // Component Form State
   const [compName, setCompName] = useState('');
-  const [compType, setCompType] = useState<'formatif' | 'sumatif' | 'tugas' | 'praktik' | 'pts' | 'pas'>('tugas');
+  const [compType, setCompType] = useState<'formatif' | 'sumatif' | 'tugas' | 'praktik' | 'uts' | 'uas'>('tugas');
   const [compWeight, setCompWeight] = useState(20);
 
   // Selected class & subject
   const currentClass = accessibleClasses.find(c => c.id === selectedClassId) || classes.find(c => c.id === selectedClassId);
   const currentSubject = accessibleSubjects.find(s => s.id === selectedSubjectId) || subjects.find(s => s.id === selectedSubjectId);
   const classStudents = students.filter(s => s.class_id === selectedClassId);
+  const kkm = currentSubject?.passing_grade || 75;
 
   // Components for this subject and class
   const activeComponents = gradeComponents.filter(
     c => c.subject_id === selectedSubjectId && (c.class_id === selectedClassId || !c.class_id)
   );
 
-  // Map scores: [studentId][componentId] => score
-  const [scoreMap, setScoreMap] = useState<Record<string, Record<string, number>>>({});
+  // Auto-seed komponen default (Nilai Harian 20%, Nilai Praktek 20%, Nilai STS 25%, Nilai SAS 35%)
+  const seededPairsRef = useRef<Set<string>>(new Set());
+  React.useEffect(() => {
+    if (isSiswa || isSyncing) return;
+    if (!selectedSubjectId || !selectedClassId) return;
+    if (!currentSubject || !currentClass) return;
+
+    const pairKey = `${selectedSubjectId}::${selectedClassId}`;
+    if (activeComponents.length === 0 && !seededPairsRef.current.has(pairKey)) {
+      seededPairsRef.current.add(pairKey);
+      ensureDefaultGradeComponents(selectedSubjectId, selectedClassId);
+    }
+  }, [isSiswa, isSyncing, selectedSubjectId, selectedClassId, currentSubject, currentClass, activeComponents.length]);
+
+  // Map scores: [studentId][componentId] => string ('' jika kosong, tidak diisi 0)
+  const [scoreMap, setScoreMap] = useState<Record<string, Record<string, string>>>({});
 
   React.useEffect(() => {
-    const initial: Record<string, Record<string, number>> = {};
+    const initial: Record<string, Record<string, string>> = {};
     classStudents.forEach(std => {
       initial[std.id] = {};
       activeComponents.forEach(comp => {
         const found = grades.find(
-          g => g.student_id === std.id && g.subject_id === selectedSubjectId && g.component_id === comp.id
+          g => g.student_id === std.id &&
+               g.subject_id === selectedSubjectId &&
+               (g.component_id === comp.id || g.grade_component_id === comp.id)
         );
-        initial[std.id][comp.id] = found ? found.score : 80;
+        initial[std.id][comp.id] = (found !== undefined && found.score !== null && found.score !== undefined)
+          ? String(found.score)
+          : '';
       });
     });
     setScoreMap(initial);
-  }, [selectedClassId, selectedSubjectId, gradeComponents, grades]);
+  }, [selectedClassId, selectedSubjectId, gradeComponents, grades, students]);
 
-  const handleScoreChange = (studentId: string, compId: string, value: number) => {
-    const clamped = Math.max(0, Math.min(100, value || 0));
+  const handleScoreChange = (studentId: string, compId: string, rawValue: string) => {
+    let nextVal = '';
+    if (rawValue.trim() !== '') {
+      const parsed = Number(rawValue);
+      if (Number.isNaN(parsed)) return;
+      if (parsed > 100) nextVal = '100';
+      else if (parsed < 0) nextVal = '0';
+      else nextVal = rawValue;
+    }
+
     setScoreMap(prev => ({
       ...prev,
       [studentId]: {
-        ...prev[studentId],
-        [compId]: clamped,
+        ...(prev[studentId] || {}),
+        [compId]: nextVal,
       }
     }));
   };
 
+  // Hitung rata-rata berbobot & predikat secara otomatis hanya dari nilai yang sudah diisi
+  const calculateStudentResult = (studentId: string) => {
+    let weightedSum = 0;
+    let filledWeight = 0;
+    let filledCount = 0;
+    let simpleSum = 0;
+
+    activeComponents.forEach((comp) => {
+      const raw = scoreMap[studentId]?.[comp.id];
+      if (raw !== undefined && raw !== '') {
+        const num = Number(raw);
+        if (!Number.isNaN(num)) {
+          filledCount += 1;
+          simpleSum += num;
+          const weight = Number(comp.weight) || 0;
+          if (weight > 0) {
+            weightedSum += num * weight;
+            filledWeight += weight;
+          }
+        }
+      }
+    });
+
+    if (filledCount === 0) {
+      return {
+        finalScore: null as number | null,
+        predikat: '-',
+        predikatColor: 'bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500',
+      };
+    }
+
+    const finalScore = filledWeight > 0
+      ? Math.round(weightedSum / filledWeight)
+      : Math.round(simpleSum / filledCount);
+
+    let predikat = 'A';
+    let predikatColor = 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300';
+    if (finalScore < kkm) {
+      predikat = 'C (Belum Tuntas)';
+      predikatColor = 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300';
+    } else if (finalScore < 85) {
+      predikat = 'B';
+      predikatColor = 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300';
+    }
+
+    return { finalScore, predikat, predikatColor };
+  };
+
   const handleSaveAllGrades = () => {
     const listToSave: Omit<Grade, 'id'>[] = [];
+    const clearedIds: string[] = [];
+
     classStudents.forEach(std => {
       activeComponents.forEach(comp => {
-        const val = scoreMap[std.id]?.[comp.id] ?? 80;
-        listToSave.push({
-          student_id: std.id,
-          student_name: std.full_name,
-          subject_id: selectedSubjectId,
-          subject_name: currentSubject?.name,
-          class_id: selectedClassId,
-          class_name: currentClass?.name,
-          component_id: comp.id,
-          component_name: comp.name,
-          score: val,
-        });
+        const raw = scoreMap[std.id]?.[comp.id];
+        const existing = grades.find(
+          g => g.student_id === std.id &&
+               g.subject_id === selectedSubjectId &&
+               (g.component_id === comp.id || g.grade_component_id === comp.id)
+        );
+
+        if (raw !== undefined && raw !== '' && !Number.isNaN(Number(raw))) {
+          listToSave.push({
+            student_id: std.id,
+            student_name: std.full_name,
+            subject_id: selectedSubjectId,
+            subject_name: currentSubject?.name,
+            class_id: selectedClassId,
+            class_name: currentClass?.name,
+            component_id: comp.id,
+            grade_component_id: comp.id,
+            component_name: comp.name,
+            score: Number(raw),
+          });
+        } else if (existing) {
+          clearedIds.push(existing.id);
+        }
       });
     });
 
-    bulkRecordGrades(listToSave);
+    if (listToSave.length === 0 && clearedIds.length === 0) {
+      showToast('Belum Ada Nilai', 'Silakan isi minimal satu nilai siswa terlebih dahulu sebelum menyimpan.', 'info');
+      return;
+    }
+
+    bulkRecordGrades(listToSave, clearedIds);
   };
 
   const handleCreateComponent = (e: React.FormEvent) => {
@@ -113,7 +206,6 @@ export const GradeModule: React.FC = () => {
       class_id: selectedClassId,
       semester_id: 'sem-01',
     });
-    setIsComponentModalOpen(false);
     setCompName('');
   };
 
@@ -125,18 +217,35 @@ export const GradeModule: React.FC = () => {
 
     const subjectGrades = subjects.map(sbj => {
       const gList = myGrades.filter(g => g.subject_id === sbj.id);
-      const avgScore = gList.length > 0 
-        ? Math.round(gList.reduce((acc, curr) => acc + curr.score, 0) / gList.length)
-        : null;
+      const sbjKkm = sbj.passing_grade || 75;
+      let avgScore: number | null = null;
+
+      if (gList.length > 0) {
+        let weightedSum = 0;
+        let totalWeight = 0;
+        gList.forEach(g => {
+          const comp = gradeComponents.find(c => c.id === g.component_id || c.id === g.grade_component_id);
+          const w = comp ? (Number(comp.weight) || 0) : 0;
+          if (w > 0) {
+            weightedSum += g.score * w;
+            totalWeight += w;
+          }
+        });
+        avgScore = totalWeight > 0
+          ? Math.round(weightedSum / totalWeight)
+          : Math.round(gList.reduce((acc, curr) => acc + curr.score, 0) / gList.length);
+      }
+
       let predikat = '-';
       let status = 'Belum Ada Nilai';
       if (avgScore !== null) {
         if (avgScore >= 85) { predikat = 'A'; status = 'Tuntas'; }
-        else if (avgScore >= 75) { predikat = 'B'; status = 'Tuntas'; }
+        else if (avgScore >= sbjKkm) { predikat = 'B'; status = 'Tuntas'; }
         else { predikat = 'C'; status = 'Belum Tuntas'; }
       }
       return {
         subject: sbj,
+        kkm: sbjKkm,
         components: gList,
         avgScore,
         predikat,
@@ -163,7 +272,7 @@ export const GradeModule: React.FC = () => {
               const rows = subjectGrades.map((sg, idx) => [
                 idx + 1,
                 sg.subject.name,
-                75,
+                sg.kkm,
                 sg.avgScore ?? '-',
                 sg.predikat,
                 sg.status
@@ -206,7 +315,7 @@ export const GradeModule: React.FC = () => {
                     <tr key={sg.subject.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                       <td className="p-3.5 text-center text-slate-400 font-medium">{idx + 1}</td>
                       <td className="p-3.5 font-bold text-slate-900 dark:text-white">{sg.subject.name}</td>
-                      <td className="p-3.5 text-center font-semibold">75</td>
+                      <td className="p-3.5 text-center font-semibold">{sg.kkm}</td>
                       <td className="p-3.5 text-center font-extrabold text-blue-600 dark:text-blue-400">
                         {sg.avgScore ?? '-'}
                       </td>
@@ -243,21 +352,12 @@ export const GradeModule: React.FC = () => {
   const handleExportLegerPdf = () => {
     const headers = ['No', 'Nama Siswa', 'NIS', ...activeComponents.map(c => `${c.name} (${c.weight}%)`), 'Nilai Akhir', 'Predikat'];
     const rows = classStudents.map((std, idx) => {
-      let weightedSum = 0;
-      let totalWeight = 0;
       const scores = activeComponents.map(c => {
-        const score = scoreMap[std.id]?.[c.id] ?? 0;
-        weightedSum += score * (c.weight / 100);
-        totalWeight += c.weight;
-        return score;
+        const raw = scoreMap[std.id]?.[c.id];
+        return raw !== undefined && raw !== '' ? raw : '-';
       });
-
-      const finalScore = totalWeight > 0 ? Math.round(weightedSum / (totalWeight / 100)) : 0;
-      let predikat = 'A';
-      if (finalScore < 75) predikat = 'C';
-      else if (finalScore < 85) predikat = 'B';
-
-      return [idx + 1, std.full_name, std.nis, ...scores, finalScore, predikat];
+      const { finalScore, predikat } = calculateStudentResult(std.id);
+      return [idx + 1, std.full_name, std.nis, ...scores, finalScore ?? '-', predikat];
     });
 
     exportToPdf(
@@ -267,6 +367,8 @@ export const GradeModule: React.FC = () => {
       `leger_nilai_${currentClass?.name || ''}`
     );
   };
+
+  const totalActiveWeight = activeComponents.reduce((sum, c) => sum + (Number(c.weight) || 0), 0);
 
   return (
     <div className="space-y-6">
@@ -279,7 +381,7 @@ export const GradeModule: React.FC = () => {
               Pengolahan Nilai Akademik & Leger Nilai
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              Perhitungan nilai otomatis berdasarkan bobot formatif, sumatif, PTS, dan PAS
+              Perhitungan rata-rata & predikat otomatis berdasarkan bobot Nilai Harian, Nilai Praktek, Nilai STS, dan Nilai SAS
             </p>
           </div>
 
@@ -359,13 +461,22 @@ export const GradeModule: React.FC = () => {
         </div>
       ) : (
       <div className="clay-card p-6 space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-bold text-base text-slate-900 dark:text-white">
             Leger Nilai: {currentSubject?.name} — {currentClass?.name}
           </h3>
-          <span className="text-xs px-3 py-1 rounded-full bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 font-bold">
-            KKM: 75
-          </span>
+          <div className="flex items-center gap-2">
+            <span className={`text-xs px-3 py-1 rounded-full font-bold ${
+              totalActiveWeight === 100
+                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                : 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300'
+            }`}>
+              Total Bobot: {totalActiveWeight}%
+            </span>
+            <span className="text-xs px-3 py-1 rounded-full bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 font-bold">
+              KKM: {kkm}
+            </span>
+          </div>
         </div>
 
         <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
@@ -376,7 +487,7 @@ export const GradeModule: React.FC = () => {
                 <th className="p-3.5">Nama Siswa</th>
                 <th className="p-3.5">NIS</th>
                 {activeComponents.map((comp) => (
-                  <th key={comp.id} className="p-3.5 text-center min-w-[110px]">
+                  <th key={comp.id} className="p-3.5 text-center min-w-[115px]">
                     <div>
                       <span>{comp.name}</span>
                       <span className="block text-[10px] text-blue-600 dark:text-blue-400 font-semibold lowercase">
@@ -385,31 +496,13 @@ export const GradeModule: React.FC = () => {
                     </div>
                   </th>
                 ))}
-                <th className="p-3.5 text-center font-bold text-blue-600">Nilai Akhir</th>
+                <th className="p-3.5 text-center font-bold text-blue-600">Rata-Rata / Nilai Akhir</th>
                 <th className="p-3.5 text-center">Predikat</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {classStudents.map((std, idx) => {
-                let weightedSum = 0;
-                let totalWeight = 0;
-
-                activeComponents.forEach((comp) => {
-                  const val = scoreMap[std.id]?.[comp.id] ?? 80;
-                  weightedSum += val * (comp.weight / 100);
-                  totalWeight += comp.weight;
-                });
-
-                const finalScore = totalWeight > 0 ? Math.round(weightedSum / (totalWeight / 100)) : 0;
-                let predikat = 'A';
-                let predikatColor = 'bg-emerald-100 text-emerald-700';
-                if (finalScore < 75) {
-                  predikat = 'C (Belum Tuntas)';
-                  predikatColor = 'bg-rose-100 text-rose-700';
-                } else if (finalScore < 85) {
-                  predikat = 'B';
-                  predikatColor = 'bg-blue-100 text-blue-700';
-                }
+              {classStudents.length > 0 ? classStudents.map((std, idx) => {
+                const { finalScore, predikat, predikatColor } = calculateStudentResult(std.id);
 
                 return (
                   <tr key={std.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
@@ -419,18 +512,20 @@ export const GradeModule: React.FC = () => {
 
                     {/* Component Score Inputs */}
                     {activeComponents.map((comp) => {
-                      const scoreVal = scoreMap[std.id]?.[comp.id] ?? 80;
+                      const scoreVal = scoreMap[std.id]?.[comp.id] ?? '';
                       return (
                         <td key={comp.id} className="p-3.5 text-center">
                           {isSiswa ? (
-                            <span className="font-bold">{scoreVal}</span>
+                            <span className="font-bold">{scoreVal !== '' ? scoreVal : '-'}</span>
                           ) : (
                             <input
                               type="number"
                               min={0}
                               max={100}
+                              step="any"
                               value={scoreVal}
-                              onChange={(e) => handleScoreChange(std.id, comp.id, Number(e.target.value))}
+                              placeholder=""
+                              onChange={(e) => handleScoreChange(std.id, comp.id, e.target.value)}
                               className="w-16 px-2 py-1.5 text-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold text-xs focus:ring-2 focus:ring-blue-500/30 focus:outline-none"
                             />
                           )}
@@ -439,7 +534,7 @@ export const GradeModule: React.FC = () => {
                     })}
 
                     <td className="p-3.5 text-center font-extrabold text-sm text-blue-600 dark:text-blue-400">
-                      {finalScore}
+                      {finalScore !== null ? finalScore : <span className="text-slate-400 font-medium">-</span>}
                     </td>
                     <td className="p-3.5 text-center">
                       <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${predikatColor}`}>
@@ -448,7 +543,13 @@ export const GradeModule: React.FC = () => {
                     </td>
                   </tr>
                 );
-              })}
+              }) : (
+                <tr>
+                  <td colSpan={5 + activeComponents.length} className="p-8 text-center text-slate-400">
+                    Belum ada peserta didik terdaftar di rombel ini.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -460,74 +561,124 @@ export const GradeModule: React.FC = () => {
         isOpen={isComponentModalOpen}
         onClose={() => setIsComponentModalOpen(false)}
         title="Pengaturan Bobot Penilaian"
-        subtitle={`Konfigurasi komponen penilaian untuk ${currentSubject?.name}`}
+        subtitle={`Konfigurasi komponen penilaian untuk ${currentSubject?.name || ''} — ${currentClass?.name || ''}`}
       >
-        <form onSubmit={handleCreateComponent} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Nama Komponen Penilaian *
-            </label>
-            <input
-              type="text"
-              value={compName}
-              onChange={(e) => setCompName(e.target.value)}
-              placeholder="Tugas 2 (Analisis Geometri)"
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:outline-none"
-              required
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Jenis Asesmen *
-              </label>
-              <select
-                value={compType}
-                onChange={(e) => setCompType(e.target.value as any)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:outline-none"
+        <div className="space-y-5">
+          {/* Active Components List */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                Komponen Aktif ({activeComponents.length}) • Total Bobot: {totalActiveWeight}%
+              </span>
+              <button
+                type="button"
+                onClick={() => ensureDefaultGradeComponents(selectedSubjectId, selectedClassId, true)}
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:text-blue-700 dark:text-blue-400"
+                title="Reset ke komponen default: Nilai Harian (20%), Nilai Praktek (20%), Nilai STS (25%), Nilai SAS (35%)"
               >
-                <option value="tugas">Tugas Harian</option>
-                <option value="formatif">Formatif</option>
-                <option value="sumatif">Sumatif</option>
-                <option value="praktik">Praktik / Portofolio</option>
-                <option value="pts">Penilaian Tengah Semester (PTS)</option>
-                <option value="pas">Penilaian Akhir Semester (PAS)</option>
-              </select>
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset Default (20/20/25/35%)</span>
+              </button>
             </div>
 
+            {activeComponents.length > 0 ? (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+                {activeComponents.map((comp) => (
+                  <div key={comp.id} className="flex items-center justify-between px-3 py-2 bg-slate-50/70 dark:bg-slate-800/40 text-xs">
+                    <div>
+                      <span className="font-bold text-slate-900 dark:text-white">{comp.name}</span>
+                      <span className="ml-2 px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 font-bold text-[10px]">
+                        Bobot {comp.weight}%
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => deleteGradeComponent(comp.id)}
+                      className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                      title={`Hapus komponen ${comp.name}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="text-xs text-slate-400 p-3 rounded-xl border border-dashed border-slate-200 dark:border-slate-700 text-center">
+                Belum ada komponen penilaian. Klik "Reset Default" atau tambah di bawah.
+              </div>
+            )}
+          </div>
+
+          <form onSubmit={handleCreateComponent} className="space-y-4 pt-4 border-t border-slate-100 dark:border-slate-800">
+            <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
+              Tambah Komponen Baru
+            </p>
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Bobot Nilai (%) *
+                Nama Komponen Penilaian *
               </label>
               <input
-                type="number"
-                min={1}
-                max={100}
-                value={compWeight}
-                onChange={(e) => setCompWeight(Number(e.target.value))}
+                type="text"
+                value={compName}
+                onChange={(e) => setCompName(e.target.value)}
+                placeholder="Contoh: Nilai Portofolio / Tugas Tambahan"
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:outline-none"
                 required
               />
             </div>
-          </div>
 
-          <div className="flex justify-end gap-2.5 pt-4 border-t border-slate-100 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={() => setIsComponentModalOpen(false)}
-              className="clay-btn-secondary text-xs py-2 px-4"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              className="clay-btn-primary text-xs py-2 px-5"
-            >
-              Tambah Komponen
-            </button>
-          </div>
-        </form>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Jenis Asesmen *
+                </label>
+                <select
+                  value={compType}
+                  onChange={(e) => setCompType(e.target.value as any)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:outline-none"
+                >
+                  <option value="tugas">Nilai Harian / Tugas</option>
+                  <option value="praktik">Nilai Praktek</option>
+                  <option value="uts">Nilai STS (Sumatif Tengah Semester)</option>
+                  <option value="uas">Nilai SAS (Sumatif Akhir Semester)</option>
+                  <option value="formatif">Formatif</option>
+                  <option value="sumatif">Sumatif</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Bobot Nilai (%) *
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={compWeight}
+                  onChange={(e) => setCompWeight(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:outline-none"
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2.5 pt-4 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setIsComponentModalOpen(false)}
+                className="clay-btn-secondary text-xs py-2 px-4"
+              >
+                Tutup
+              </button>
+              <button
+                type="submit"
+                className="clay-btn-primary text-xs py-2 px-5"
+              >
+                Tambah Komponen
+              </button>
+            </div>
+          </form>
+        </div>
       </Modal>
     </div>
   );

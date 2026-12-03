@@ -114,9 +114,11 @@ interface AppContextType {
   // Grades
   gradeComponents: GradeComponent[];
   addGradeComponent: (data: Omit<GradeComponent, 'id'>) => void;
+  ensureDefaultGradeComponents: (subjectId: string, classId: string, forceReset?: boolean) => void;
+  deleteGradeComponent: (id: string) => void;
   grades: Grade[];
   recordGrade: (data: Omit<Grade, 'id'>) => void;
-  bulkRecordGrades: (dataList: Omit<Grade, 'id'>[]) => void;
+  bulkRecordGrades: (dataList: Omit<Grade, 'id'>[], clearedIds?: string[]) => void;
 
   // Learning & Tasks
   assignments: Assignment[];
@@ -716,6 +718,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const cls = classList.find(c => c.id === gc.class_id);
           return {
             ...gc,
+            weight: Number(gc.weight) || 0,
             subject_name: sbj ? sbj.name : (gc.subject_name || ''),
             class_name: cls ? cls.name : (gc.class_name || '')
           };
@@ -1768,10 +1771,121 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Grades
   const addGradeComponent = (data: Omit<GradeComponent, 'id'>) => {
     const id = 'gcomp-' + Date.now();
-    const item = { ...data, id };
+    const activeYearId = academicYears.find(y => y.is_active)?.id || 'ta-01';
+    const activeSemId = semesters.find(s => s.is_active)?.id || data.semester_id || 'sem-01';
+    const item: GradeComponent = {
+      ...data,
+      id,
+      academic_year_id: data.academic_year_id || activeYearId,
+      semester_id: activeSemId,
+    };
     setGradeComponents(prev => [...prev, item]);
     insertToHostinger('grade_components', item);
     showToast('Komponen Dibuat', `Komponen penilaian ${data.name} berhasil dibuat.`);
+  };
+
+  const ensureDefaultGradeComponents = (subjectId: string, classId: string, forceReset = false) => {
+    if (!subjectId || !classId) return;
+    const activeYearId = academicYears.find(y => y.is_active)?.id || 'ta-01';
+    const activeSemId = semesters.find(s => s.is_active)?.id || 'sem-01';
+    const sbj = subjects.find(s => s.id === subjectId);
+    const cls = classes.find(c => c.id === classId);
+
+    // Deterministic short hash (<= 36 chars ID for MySQL VARCHAR(36))
+    const rawKey = `${subjectId}:${classId}`;
+    let hash = 5381;
+    for (let i = 0; i < rawKey.length; i++) {
+      hash = ((hash << 5) + hash) + rawKey.charCodeAt(i);
+      hash = hash & 0xffffffff;
+    }
+    const shortHash = (hash >>> 0).toString(36).padStart(7, '0').slice(0, 8);
+
+    const defaults: GradeComponent[] = [
+      {
+        id: `gc-${shortHash}-harian`,
+        subject_id: subjectId,
+        subject_name: sbj?.name,
+        class_id: classId,
+        class_name: cls?.name,
+        academic_year_id: activeYearId,
+        semester_id: activeSemId,
+        name: 'Nilai Harian',
+        type: 'tugas',
+        weight: 20,
+      },
+      {
+        id: `gc-${shortHash}-praktek`,
+        subject_id: subjectId,
+        subject_name: sbj?.name,
+        class_id: classId,
+        class_name: cls?.name,
+        academic_year_id: activeYearId,
+        semester_id: activeSemId,
+        name: 'Nilai Praktek',
+        type: 'praktik',
+        weight: 20,
+      },
+      {
+        id: `gc-${shortHash}-sts`,
+        subject_id: subjectId,
+        subject_name: sbj?.name,
+        class_id: classId,
+        class_name: cls?.name,
+        academic_year_id: activeYearId,
+        semester_id: activeSemId,
+        name: 'Nilai STS',
+        type: 'uts',
+        weight: 25,
+      },
+      {
+        id: `gc-${shortHash}-sas`,
+        subject_id: subjectId,
+        subject_name: sbj?.name,
+        class_id: classId,
+        class_name: cls?.name,
+        academic_year_id: activeYearId,
+        semester_id: activeSemId,
+        name: 'Nilai SAS',
+        type: 'uas',
+        weight: 35,
+      },
+    ];
+
+    if (forceReset) {
+      const existingIds = gradeComponents
+        .filter(c => c.subject_id === subjectId && c.class_id === classId)
+        .map(c => c.id);
+      if (existingIds.length > 0) {
+        deleteBulkFromHostinger('grade_components', existingIds);
+      }
+      setGradeComponents(prev => [
+        ...prev.filter(c => !(c.subject_id === subjectId && c.class_id === classId)),
+        ...defaults,
+      ]);
+      insertBulkToHostinger('grade_components', defaults);
+      showToast('Komponen Default Diterapkan', 'Komponen Nilai Harian (20%), Praktek (20%), STS (25%), dan SAS (35%) berhasil diterapkan.');
+      return;
+    }
+
+    setGradeComponents(prev => {
+      const exists = prev.some(c => c.subject_id === subjectId && (c.class_id === classId || !c.class_id));
+      if (exists) return prev;
+      insertBulkToHostinger('grade_components', defaults);
+      return [...prev, ...defaults];
+    });
+  };
+
+  const deleteGradeComponent = (id: string) => {
+    setGradeComponents(prev => prev.filter(c => c.id !== id));
+    const orphanGradeIds = grades
+      .filter(g => g.component_id === id || g.grade_component_id === id)
+      .map(g => g.id);
+    if (orphanGradeIds.length > 0) {
+      setGrades(prev => prev.filter(g => !orphanGradeIds.includes(g.id)));
+      deleteBulkFromHostinger('grades', orphanGradeIds);
+    }
+    deleteFromHostinger('grade_components', id);
+    showToast('Komponen Dihapus', 'Komponen penilaian telah dihapus.');
   };
 
   const recordGrade = (data: Omit<Grade, 'id'>) => {
@@ -1779,16 +1893,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const std = students.find(s => s.id === data.student_id);
     const sbj = subjects.find(s => s.id === data.subject_id);
     const comp = gradeComponents.find(c => c.id === data.component_id);
+    const compId = data.component_id || data.grade_component_id;
     const newGrade: Grade = {
       ...data,
       id,
+      component_id: compId,
+      grade_component_id: compId,
+      teacher_id: data.teacher_id || teacherProfile?.id,
+      teacher_name: data.teacher_name || teacherProfile?.full_name || currentUser?.full_name,
       student_name: std?.full_name,
       subject_name: sbj?.name,
-      component_name: comp?.name,
+      component_name: comp?.name || data.component_name,
     };
 
     setGrades(prev => {
-      const filtered = prev.filter(g => !(g.student_id === data.student_id && g.subject_id === data.subject_id && g.component_id === data.component_id));
+      const filtered = prev.filter(g => !(g.student_id === data.student_id && g.subject_id === data.subject_id && (g.component_id === compId || g.grade_component_id === compId)));
       return [...filtered, newGrade];
     });
 
@@ -1797,28 +1916,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('Nilai Disimpan', `Nilai ${sbj?.name} siswa ${std?.full_name} berhasil disimpan.`);
   };
 
-  const bulkRecordGrades = (dataList: Omit<Grade, 'id'>[]) => {
-    const items = dataList.map(data => {
+  const bulkRecordGrades = (dataList: Omit<Grade, 'id'>[], clearedIds: string[] = []) => {
+    const items = dataList.map((data, idx) => {
       const std = students.find(s => s.id === data.student_id);
       const sbj = subjects.find(s => s.id === data.subject_id);
       const comp = gradeComponents.find(c => c.id === data.component_id);
+      const compId = data.component_id || data.grade_component_id;
       return {
         ...data,
-        id: 'grd-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
+        id: 'grd-' + Date.now() + '-' + idx + '-' + Math.random().toString(36).substring(2, 5),
+        component_id: compId,
+        grade_component_id: compId,
+        teacher_id: data.teacher_id || teacherProfile?.id,
+        teacher_name: data.teacher_name || teacherProfile?.full_name || currentUser?.full_name,
         student_name: std?.full_name,
         subject_name: sbj?.name,
-        component_name: comp?.name,
+        component_name: comp?.name || data.component_name,
       };
     });
 
     setGrades(prev => {
-      const filtered = prev.filter(g => !dataList.some(d => d.student_id === g.student_id && d.subject_id === g.subject_id && d.component_id === g.component_id));
+      const filtered = prev.filter(g =>
+        !clearedIds.includes(g.id) &&
+        !dataList.some(d => d.student_id === g.student_id && d.subject_id === g.subject_id && (d.component_id === g.component_id || d.component_id === g.grade_component_id))
+      );
       return [...filtered, ...items];
     });
 
-    insertBulkToHostinger('grades', items);
-    logAction('UPDATE', 'Leger Nilai', `Input ${dataList.length} nilai siswa secara massal`);
-    showToast('Leger Nilai Disimpan', `Berhasil menyimpan nilai untuk ${dataList.length} entri.`);
+    if (clearedIds.length > 0) {
+      deleteBulkFromHostinger('grades', clearedIds);
+    }
+    if (items.length > 0) {
+      insertBulkToHostinger('grades', items);
+    }
+    logAction('UPDATE', 'Leger Nilai', `Simpan ${dataList.length} nilai siswa secara massal`);
+    showToast('Leger Nilai Disimpan', `Berhasil menyimpan ${dataList.length} entri nilai siswa.`);
   };
 
   // Assignments & Submissions
@@ -2185,6 +2317,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       recordTeacherAttendance,
       gradeComponents,
       addGradeComponent,
+      ensureDefaultGradeComponents,
+      deleteGradeComponent,
       grades,
       recordGrade,
       bulkRecordGrades,

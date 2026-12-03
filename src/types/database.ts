@@ -188,10 +188,13 @@ export interface TeacherAttendance {
 export interface GradeComponent {
   id: string;
   subject_id: string;
+  subject_name?: string;
   class_id: string;
+  class_name?: string;
+  academic_year_id?: string;
   semester_id: string;
   name: string;
-  type: 'formatif' | 'sumatif' | 'tugas' | 'praktik' | 'pts' | 'pas';
+  type: 'formatif' | 'sumatif' | 'tugas' | 'praktik' | 'pts' | 'pas' | 'uts' | 'uas';
   weight: number;
   created_at?: string;
   updated_at?: string;
@@ -210,6 +213,7 @@ export interface Grade {
   semester_id?: string;
   academic_year_id?: string;
   component_id?: string;
+  grade_component_id?: string;
   component_name?: string;
   score: number;
   notes?: string;
