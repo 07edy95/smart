@@ -5,7 +5,7 @@ import {
   User, Shield, LogOut, ChevronDown, Sparkles, RefreshCw 
 } from 'lucide-react';
 import { UserRole } from '../../types/database';
-import { formatDateTime } from '../../utils/helpers';
+import { formatDateTime, getUserAvatarUrl } from '../../utils/helpers';
 
 interface TopbarProps {
   onOpenMobileSidebar: () => void;
@@ -19,7 +19,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   onOpenProfile,
 }) => {
   const { 
-    currentUser, role, logout, theme, 
+    currentUser, teacherProfile, studentProfile, role, logout, theme, 
     toggleTheme, schoolSettings, 
     academicYears, semesters, notifications, markNotificationRead,
     isSyncing, refreshDataFromHostinger
@@ -156,7 +156,7 @@ export const Topbar: React.FC<TopbarProps> = ({
             className="flex items-center gap-2 p-1.5 sm:px-3 sm:py-2 rounded-2xl bg-slate-100/80 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200/60 dark:border-slate-700/60 transition-all"
           >
             <img
-              src={currentUser?.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100'}
+              src={getUserAvatarUrl(currentUser, teacherProfile, studentProfile)}
               alt="User"
               className="w-7 h-7 rounded-full object-cover border border-white dark:border-slate-700"
             />

@@ -827,15 +827,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setSemesters(remoteSemesters);
         }
 
-        // 14. Profil Pengguna (Profiles)
+        // 14. Profil Pengguna (Profiles) - Data dari MySQL selalu memprioritaskan hasil sinkronisasi terbaru
         if (Array.isArray(remoteProfiles)) {
           const mergedProfiles = [...initialProfiles];
           remoteProfiles.forEach(rp => {
-            if (!mergedProfiles.some(mp => mp.id === rp.id || (rp.username && mp.username === rp.username))) {
+            const idx = mergedProfiles.findIndex(mp => mp.id === rp.id || (rp.username && mp.username === rp.username));
+            if (idx !== -1) {
+              mergedProfiles[idx] = { ...mergedProfiles[idx], ...rp };
+            } else {
               mergedProfiles.push(rp);
             }
           });
           setProfiles(mergedProfiles);
+
+          // Sinkronkan avatar & info profil pengguna yang sedang login jika diperbarui di server
+          setCurrentUser(prevUser => {
+            if (!prevUser) return prevUser;
+            const matchedRemote = mergedProfiles.find(
+              mp => mp.id === prevUser.id || (prevUser.username && mp.username === prevUser.username)
+            );
+            const matchedT = teacherList.find(t => t.profile_id === prevUser.id || (prevUser.username && t.username === prevUser.username));
+            const matchedS = studentList.find(s => s.profile_id === prevUser.id || (prevUser.username && s.username === prevUser.username));
+            const remoteAvatar = matchedRemote?.avatar_url || matchedT?.photo_url || matchedS?.photo_url;
+            if (!matchedRemote && !remoteAvatar) return prevUser;
+            return {
+              ...prevUser,
+              ...(matchedRemote ? {
+                full_name: matchedRemote.full_name || prevUser.full_name,
+                phone: matchedRemote.phone ?? prevUser.phone,
+              } : {}),
+              ...(remoteAvatar ? { avatar_url: remoteAvatar } : {}),
+            };
+          });
         }
       }
     } catch (err) {
@@ -946,6 +969,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           role: 'guru',
           password: pass,
           phone: matchedTeacher.phone,
+          avatar_url: matchedTeacher.photo_url,
           is_active: true,
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString()
@@ -973,6 +997,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           role: 'siswa',
           password: pass,
           phone: matchedStudent.parent_phone,
+          avatar_url: matchedStudent.photo_url,
           is_active: true,
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString()
@@ -1136,10 +1161,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateCurrentUserProfile = (data: Partial<Profile>) => {
     if (!currentUser) return;
-    const updated = { ...currentUser, ...data, updated_at: new Date().toISOString() };
+    const updated: Profile = {
+      ...currentUser,
+      ...data,
+      updated_at: new Date().toISOString(),
+    };
     setCurrentUser(updated);
-    setProfiles(prev => prev.map(p => p.id === currentUser.id ? updated : p));
-    showToast('Profil Disimpan', 'Data profil Anda telah berhasil diperbarui.');
+    setProfiles(prev => {
+      const exists = prev.some(p => p.id === updated.id);
+      return exists ? prev.map(p => (p.id === updated.id ? updated : p)) : [...prev, updated];
+    });
+    insertToHostinger('profiles', updated);
+
+    // Sinkronkan foto profil & data dasar ke tabel teachers (jika Guru) atau students (jika Siswa)
+    if (updated.role === 'guru' && teacherProfile) {
+      const teacherPatch: Partial<Teacher> = {};
+      if (data.avatar_url !== undefined) teacherPatch.photo_url = data.avatar_url;
+      if (data.full_name) teacherPatch.full_name = data.full_name;
+      if (data.phone !== undefined) teacherPatch.phone = data.phone;
+      if (data.password) teacherPatch.password = data.password;
+      if (Object.keys(teacherPatch).length > 0) {
+        setTeachers(prev => prev.map(t => (t.id === teacherProfile.id ? { ...t, ...teacherPatch } : t)));
+        updateInHostinger('teachers', teacherProfile.id, teacherPatch);
+      }
+    } else if (updated.role === 'siswa' && studentProfile) {
+      const studentPatch: Partial<Student> = {};
+      if (data.avatar_url !== undefined) studentPatch.photo_url = data.avatar_url;
+      if (data.full_name) studentPatch.full_name = data.full_name;
+      if (data.phone !== undefined) studentPatch.parent_phone = data.phone;
+      if (data.password) studentPatch.password = data.password;
+      if (Object.keys(studentPatch).length > 0) {
+        setStudents(prev => prev.map(s => (s.id === studentProfile.id ? { ...s, ...studentPatch } : s)));
+        updateInHostinger('students', studentProfile.id, studentPatch);
+      }
+    }
+
+    logAction('UPDATE', 'Profil Pengguna', `Memperbarui profil ${updated.full_name}`);
+    showToast('Profil Disimpan', 'Data dan foto profil Anda telah berhasil diperbarui.');
   };
 
   // Master Data Methods
@@ -1280,17 +1338,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTeachers(prev => prev.map(t => t.id === id ? { ...t, ...data } : t));
     updateInHostinger('teachers', id, data);
 
-    // Jika ada update username / password / email / full_name, update profil login terkait juga
-    if (data.username || data.password || data.email || data.full_name) {
+    // Jika ada update username / password / email / full_name / photo_url, update profil login terkait juga
+    if (data.username || data.password || data.email || data.full_name || data.photo_url !== undefined) {
+      const targetTeacher = teachers.find(item => item.id === id);
       setProfiles(prev => prev.map(p => {
-        const t = teachers.find(item => item.id === id);
-        if (p.id === t?.profile_id || (t?.username && p.username === t.username) || p.email === t?.email) {
+        if (p.id === targetTeacher?.profile_id || (targetTeacher?.username && p.username === targetTeacher.username) || p.email === targetTeacher?.email) {
           const updated = {
             ...p,
             username: data.username || p.username,
             password: data.password || p.password,
             email: data.email || p.email,
             full_name: data.full_name || p.full_name,
+            ...(data.photo_url !== undefined ? { avatar_url: data.photo_url } : {}),
             updated_at: new Date().toISOString()
           };
           updateInHostinger('profiles', p.id, updated);
@@ -1298,6 +1357,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         return p;
       }));
+
+      if (currentUser && targetTeacher && (
+        currentUser.id === targetTeacher.profile_id ||
+        (targetTeacher.username && currentUser.username === targetTeacher.username)
+      )) {
+        setCurrentUser(prev => prev ? {
+          ...prev,
+          ...(data.full_name ? { full_name: data.full_name } : {}),
+          ...(data.photo_url !== undefined ? { avatar_url: data.photo_url } : {}),
+        } : prev);
+      }
     }
     logAction('UPDATE', 'Data Guru', `Memperbarui data guru ${data.full_name || id}`);
     showToast('Berhasil', 'Data guru berhasil diperbarui.');
@@ -1441,15 +1511,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateInHostinger('students', id, data);
 
     // Update profil akun login jika ada perubahan
-    if (data.username || data.password || data.full_name) {
+    if (data.username || data.password || data.full_name || data.photo_url !== undefined) {
+      const targetStudent = students.find(item => item.id === id);
       setProfiles(prev => prev.map(p => {
-        const s = students.find(item => item.id === id);
-        if (p.id === s?.profile_id || (s?.username && p.username === s.username)) {
+        if (p.id === targetStudent?.profile_id || (targetStudent?.username && p.username === targetStudent.username)) {
           const updated = {
             ...p,
             username: data.username || p.username,
             password: data.password || p.password,
             full_name: data.full_name || p.full_name,
+            ...(data.photo_url !== undefined ? { avatar_url: data.photo_url } : {}),
             updated_at: new Date().toISOString()
           };
           updateInHostinger('profiles', p.id, updated);
@@ -1457,6 +1528,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         return p;
       }));
+
+      if (currentUser && targetStudent && (
+        currentUser.id === targetStudent.profile_id ||
+        (targetStudent.username && currentUser.username === targetStudent.username)
+      )) {
+        setCurrentUser(prev => prev ? {
+          ...prev,
+          ...(data.full_name ? { full_name: data.full_name } : {}),
+          ...(data.photo_url !== undefined ? { avatar_url: data.photo_url } : {}),
+        } : prev);
+      }
     }
 
     logAction('UPDATE', 'Data Siswa', `Memperbarui siswa ${id}`);

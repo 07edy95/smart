@@ -1,5 +1,6 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
+import { getUserAvatarUrl } from '../../utils/helpers';
 import { 
   LayoutDashboard, School, Calendar, Users, GraduationCap, 
   DoorOpen, BookOpen, Clock, ClipboardCheck, Award, 
@@ -25,7 +26,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isMobileOpen,
   onCloseMobile,
 }) => {
-  const { role, currentUser, logout, schoolSettings, academicYears, semesters } = useApp();
+  const { role, currentUser, teacherProfile, studentProfile, logout, schoolSettings, academicYears, semesters } = useApp();
 
   const activeAcademicYear = academicYears.find(a => a.is_active);
   const activeSemester = semesters.find(s => s.is_active);
@@ -204,9 +205,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* User Card & Logout at Bottom */}
         <div className="p-3 border-t border-slate-100 dark:border-slate-800">
           <div className="flex items-center justify-between p-2 rounded-2xl bg-slate-50 dark:bg-slate-800/50">
-            <div className="flex items-center gap-2.5 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => {
+                onSelectTab('my-profile');
+                onCloseMobile();
+              }}
+              title="Buka Profil & Unggah Foto"
+              className="flex items-center gap-2.5 overflow-hidden text-left hover:opacity-85 transition-opacity flex-1"
+            >
               <img
-                src={currentUser?.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100'}
+                src={getUserAvatarUrl(currentUser, teacherProfile, studentProfile)}
                 alt="Avatar"
                 className="w-8 h-8 rounded-full object-cover border border-white dark:border-slate-700 flex-shrink-0"
               />
@@ -216,11 +225,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {currentUser?.full_name || 'Pengguna'}
                   </p>
                   <p className="text-[10px] text-slate-400 capitalize truncate">
-                    {currentUser?.role || 'Guest'}
+                    {currentUser?.role || 'Guest'} • Edit Profil
                   </p>
                 </div>
               )}
-            </div>
+            </button>
 
             <button
               onClick={logout}

@@ -1,7 +1,8 @@
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { ClassRoom } from '../types/database';
+import { ClassRoom, Profile, Teacher, Student } from '../types/database';
+import { uploadToHostinger } from '../lib/hostingerApi';
 
 // Format Date as DD-MM-YYYY
 export function formatDate(dateStr?: string | Date | null): string {
@@ -299,5 +300,113 @@ export function filterClassesForSubject(
 
   // Fallback ke semua kelas jika belum ada rombel yang cocok tingkatnya agar dropdown tidak buntu
   return matched.length > 0 ? matched : classes;
+}
+
+/**
+ * Mengambil URL avatar efektif untuk pengguna saat ini (Admin, Guru, maupun Siswa)
+ */
+export function getUserAvatarUrl(
+  currentUser?: Profile | null,
+  teacherProfile?: Teacher | null,
+  studentProfile?: Student | null
+): string {
+  const name = currentUser?.full_name || teacherProfile?.full_name || studentProfile?.full_name || 'User';
+  const raw =
+    currentUser?.avatar_url ||
+    teacherProfile?.photo_url ||
+    studentProfile?.photo_url;
+
+  if (raw && raw.trim() && !raw.includes('images.unsplash.com/photo-1534528741775-53994a69daeb')) {
+    return raw;
+  }
+
+  // Jika pengguna masih memakai foto default lama atau belum upload, tetap kembalikan fallback rapi
+  if (raw && raw.trim()) return raw;
+  return `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=2563EB&color=fff&size=200`;
+}
+
+/**
+ * Kompres & ubah ukuran gambar profil di sisi klien (maksimal 512x512 px) sebelum diunggah
+ */
+export function compressImageFile(file: File, maxDim = 512, quality = 0.85): Promise<File> {
+  return new Promise((resolve) => {
+    if (!file.type.startsWith('image/') || file.type === 'image/svg+xml') {
+      resolve(file);
+      return;
+    }
+
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          if (width >= height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          resolve(file);
+          return;
+        }
+
+        ctx.drawImage(img, 0, 0, width, height);
+        const outputType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+        canvas.toBlob(
+          (blob) => {
+            URL.revokeObjectURL(objectUrl);
+            if (!blob) {
+              resolve(file);
+              return;
+            }
+            const ext = outputType === 'image/png' ? 'png' : 'jpg';
+            const baseName = file.name.replace(/\.[^.]+$/, '') || 'avatar';
+            resolve(new File([blob], `${baseName}.${ext}`, { type: outputType }));
+          },
+          outputType,
+          quality
+        );
+      } catch {
+        URL.revokeObjectURL(objectUrl);
+        resolve(file);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(file);
+    };
+    img.src = objectUrl;
+  });
+}
+
+/**
+ * Validasi, kompres, dan unggah foto profil ke server Hostinger (/api/upload.php)
+ * dengan fallback otomatis ke DataURL jika offline.
+ */
+export async function uploadProfilePhoto(file: File): Promise<{ url: string | null; error?: string }> {
+  const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+  if (!validTypes.includes(file.type.toLowerCase())) {
+    return { url: null, error: 'Format gambar harus JPG, PNG, atau WebP.' };
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    return { url: null, error: 'Ukuran foto maksimal 10 MB.' };
+  }
+
+  const compressed = await compressImageFile(file, 512, 0.85);
+  const res = await uploadToHostinger('avatars', compressed);
+  if (!res.url) {
+    return { url: null, error: res.error?.message || 'Gagal mengunggah foto profil.' };
+  }
+  return { url: res.url };
 }
 

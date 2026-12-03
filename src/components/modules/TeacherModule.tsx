@@ -2,6 +2,7 @@ import React, { useState, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { DataTable, Column } from '../common/DataTable';
 import { Modal } from '../common/Modal';
+import { ProfilePhotoPicker } from '../common/ProfilePhotoPicker';
 import { Teacher } from '../../types/database';
 import { formatDate, generateUsername, getDefaultPassword, exportToExcel, parseExcelFile } from '../../utils/helpers';
 import { UserCheck, Eye, Edit3, Trash2, Mail, Phone, BookOpen, Key, Copy, Check, Upload, Download, FileSpreadsheet, Clipboard, AlertCircle, CheckCircle2 } from 'lucide-react';
@@ -68,6 +69,7 @@ export const TeacherModule: React.FC = () => {
       birth_place: '',
       birth_date: '1985-01-01',
       address: '',
+      photo_url: '',
     });
     setIsModalOpen(true);
   };
@@ -412,6 +414,18 @@ export const TeacherModule: React.FC = () => {
         maxWidth="2xl"
       >
         <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="p-3.5 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-700/70">
+            <p className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-2">
+              Foto Profil Guru (Opsional)
+            </p>
+            <ProfilePhotoPicker
+              photoUrl={formData.photo_url}
+              fullName={formData.full_name || 'Guru'}
+              onChange={(url) => setFormData({ ...formData, photo_url: url })}
+              onError={(msg) => showToast('Gagal Unggah Foto', msg, 'error')}
+            />
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
