@@ -21,22 +21,28 @@ export const GradeModule: React.FC = () => {
   const accessibleClasses = isGuru ? teacherClasses : classes;
   const accessibleSubjects = isGuru ? teacherSubjects : subjects;
 
-  const [selectedClassId, setSelectedClassId] = useState<string>(accessibleClasses[0]?.id || '');
-  const [selectedSubjectId, setSelectedSubjectId] = useState<string>(accessibleSubjects[0]?.id || '');
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string>('');
+  const [selectedClassId, setSelectedClassId] = useState<string>('');
   const [isComponentModalOpen, setIsComponentModalOpen] = useState(false);
 
-  // Sync selectedClassId & selectedSubjectId
+  // Reset pilihan jika data mapel/kelas yang dipilih sudah tidak tersedia
   React.useEffect(() => {
-    if (accessibleClasses.length > 0 && !accessibleClasses.some(c => c.id === selectedClassId)) {
-      setSelectedClassId(accessibleClasses[0].id);
+    if (selectedSubjectId && !accessibleSubjects.some(s => s.id === selectedSubjectId)) {
+      setSelectedSubjectId('');
+      setSelectedClassId('');
+    }
+  }, [accessibleSubjects, selectedSubjectId]);
+
+  React.useEffect(() => {
+    if (selectedClassId && !accessibleClasses.some(c => c.id === selectedClassId)) {
+      setSelectedClassId('');
     }
   }, [accessibleClasses, selectedClassId]);
 
-  React.useEffect(() => {
-    if (accessibleSubjects.length > 0 && !accessibleSubjects.some(s => s.id === selectedSubjectId)) {
-      setSelectedSubjectId(accessibleSubjects[0].id);
-    }
-  }, [accessibleSubjects, selectedSubjectId]);
+  const handleSelectSubject = (subjectId: string) => {
+    setSelectedSubjectId(subjectId);
+    setSelectedClassId('');
+  };
 
   // Component Form State
   const [compName, setCompName] = useState('');
@@ -404,14 +410,16 @@ export const GradeModule: React.FC = () => {
               <>
                 <button
                   onClick={() => setIsComponentModalOpen(true)}
-                  className="clay-btn-secondary text-xs py-2 px-3.5"
+                  disabled={!selectedSubjectId || !selectedClassId}
+                  className="clay-btn-secondary text-xs py-2 px-3.5 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Settings className="w-4 h-4 text-blue-600" />
                   <span>Komponen & Bobot</span>
                 </button>
                 <button
                   onClick={handleSaveAllGrades}
-                  className="clay-btn-primary text-xs py-2 px-4"
+                  disabled={!selectedSubjectId || !selectedClassId}
+                  className="clay-btn-primary text-xs py-2 px-4 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Save className="w-4 h-4" />
                   <span>Simpan Semua Nilai</span>
@@ -420,7 +428,8 @@ export const GradeModule: React.FC = () => {
             )}
             <button
               onClick={handleExportLegerPdf}
-              className="clay-btn-secondary text-xs py-2 px-3.5"
+              disabled={!selectedSubjectId || !selectedClassId}
+              className="clay-btn-secondary text-xs py-2 px-3.5 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Printer className="w-4 h-4 text-rose-600" />
               <span>Cetak Leger PDF</span>
@@ -428,33 +437,22 @@ export const GradeModule: React.FC = () => {
           </div>
         </div>
 
-        {/* Filter Selection */}
+        {/* Filter Selection: Langkah 1 Pilih Mata Pelajaran -> Langkah 2 Pilih Kelas */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              Pilih Rombel / Kelas
-            </label>
-            <select
-              value={selectedClassId}
-              onChange={(e) => setSelectedClassId(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:outline-none"
-            >
-              {accessibleClasses.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-blue-600 text-white text-[10px] font-bold mr-1.5">
+                1
+              </span>
               Pilih Mata Pelajaran {isGuru && <span className="text-[10px] text-emerald-600 font-normal">(Diampu)</span>}
             </label>
             {accessibleSubjects.length > 0 ? (
               <select
                 value={selectedSubjectId}
-                onChange={(e) => setSelectedSubjectId(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:outline-none"
+                onChange={(e) => handleSelectSubject(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
               >
+                <option value="">-- Pilih Mata Pelajaran --</option>
                 {accessibleSubjects.map((s) => (
                   <option key={s.id} value={s.id}>{s.name} ({s.code})</option>
                 ))}
@@ -465,6 +463,32 @@ export const GradeModule: React.FC = () => {
               </div>
             )}
           </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              <span className={`inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-bold mr-1.5 ${
+                selectedSubjectId
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-slate-300 dark:bg-slate-700 text-slate-600 dark:text-slate-400'
+              }`}>
+                2
+              </span>
+              Pilih Rombel / Kelas
+            </label>
+            <select
+              value={selectedClassId}
+              onChange={(e) => setSelectedClassId(e.target.value)}
+              disabled={!selectedSubjectId || accessibleSubjects.length === 0}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 disabled:opacity-60 disabled:bg-slate-100 dark:disabled:bg-slate-900 disabled:cursor-not-allowed"
+            >
+              <option value="">
+                {selectedSubjectId ? '-- Pilih Rombel / Kelas --' : '-- Pilih Mata Pelajaran Terlebih Dahulu --'}
+              </option>
+              {accessibleClasses.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          </div>
         </div>
       </div>
 
@@ -472,6 +496,30 @@ export const GradeModule: React.FC = () => {
       {accessibleSubjects.length === 0 ? (
         <div className="clay-card p-8 text-center text-slate-400 text-sm">
           Belum ada mata pelajaran yang diampu oleh akun Anda. Hubungi Administrator untuk menetapkan pengampu mata pelajaran.
+        </div>
+      ) : !selectedSubjectId ? (
+        <div className="clay-card p-10 text-center space-y-2">
+          <div className="w-12 h-12 rounded-2xl bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto font-extrabold text-lg">
+            1
+          </div>
+          <h3 className="font-bold text-sm sm:text-base text-slate-800 dark:text-white">
+            Pilih Mata Pelajaran Terlebih Dahulu
+          </h3>
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+            Silakan pilih mata pelajaran pada langkah <b>1</b> di atas, kemudian pilih rombel/kelas pada langkah <b>2</b> untuk mulai menginput nilai siswa.
+          </p>
+        </div>
+      ) : !selectedClassId ? (
+        <div className="clay-card p-10 text-center space-y-2">
+          <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto font-extrabold text-lg">
+            2
+          </div>
+          <h3 className="font-bold text-sm sm:text-base text-slate-800 dark:text-white">
+            Pilih Rombel / Kelas
+          </h3>
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+            Mata pelajaran <b>{currentSubject?.name}</b> telah dipilih. Silakan pilih rombel/kelas pada langkah <b>2</b> untuk menampilkan daftar siswa.
+          </p>
         </div>
       ) : (
       <div className="clay-card p-6 space-y-4">
